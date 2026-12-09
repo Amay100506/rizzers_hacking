@@ -13,7 +13,10 @@ class Settings(BaseSettings):
     app_name: str = "ScopeForge AI"
     app_version: str = "1.0.0"
     environment: Literal["development", "production", "test"] = "development"
-    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    cors_origins: str = (
+        "http://localhost:3000,http://127.0.0.1:3000,"
+        "https://rizzers-hacking.netlify.app,https://amay100506.github.io"
+    )
 
     # Database: PostgreSQL in production/Docker, local SQLite fallback for instant zero-config startup
     database_url: str = "sqlite:///./scopeforge.db"
