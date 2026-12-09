@@ -11,7 +11,15 @@ Enforces ScopeForge AI's core trust invariant:
 import re
 from dataclasses import dataclass
 
+from rapidfuzz import fuzz
+
 from app.schemas import RawExtractedRequirement
+
+
+VAGUE_DATE_ONLY_RE = re.compile(r"\b(quickly|asap|soon|fast|urgent|urgently|right away|shortly)\b", re.I)
+CONCRETE_DATE_TOKEN_RE = re.compile(r"\b(\d+|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|monday|tuesday|wednesday|thursday|friday|saturday|sunday|q[1-4]|tomorrow)\b", re.I)
+VAGUE_BUDGET_ONLY_RE = re.compile(r"\b(cheap|affordable|low\s*budget|small\s*budget|minimal\s*cost|reasonable|budget[- ]friendly)\b", re.I)
+NUMERIC_BUDGET_RE = re.compile(r"[\$€£₹]\s*\d|\b\d[\d,]*(?:\s*[kKmM])?\s*(?:usd|eur|inr|gbp|dollars?)?\b", re.I)
 
 
 @dataclass
@@ -21,11 +29,24 @@ class VerifiedSpan:
     end_char: int
 
 
+def _expand_to_word_boundaries(text: str, start: int, end: int) -> tuple[int, int]:
+    """Expand slice indices slightly so quotes never begin or end mid-word."""
+    n = len(text)
+    while start > 0 and text[start].isalnum() and text[start - 1].isalnum():
+        start -= 1
+    while end < n and text[end - 1].isalnum() and text[end].isalnum():
+        end += 1
+    return start, end
+
+
 def find_verbatim_span(raw_request: str, candidate_quote: str | None) -> VerifiedSpan | None:
     """Locate candidate_quote inside raw_request and return exact character offsets.
 
-    Supports exact match, trimmed quote match, case-insensitive match, and
-    whitespace-normalized match that maps back to original raw_request indices.
+    Supports:
+    1. Exact substring match
+    2. Case-insensitive exact match
+    3. Flexible whitespace regex match
+    4. RapidFuzz partial alignment (>= 88% similarity) mapped strictly back to raw_request
     """
     if not candidate_quote or not raw_request:
         return None
@@ -66,6 +87,27 @@ def find_verbatim_span(raw_request: str, candidate_quote: str | None) -> Verifie
                 start_char=match.start(),
                 end_char=match.end(),
             )
+
+    # 4. RapidFuzz partial alignment for minor punctuation/plural/hyphenation drift
+    if len(cleaned) >= 12 and len(raw_request) >= len(cleaned):
+        alignment = fuzz.partial_ratio_alignment(
+            lower_clean,
+            lower_raw,
+            score_cutoff=88.0,
+        )
+        if alignment is not None:
+            start, end = _expand_to_word_boundaries(
+                raw_request, alignment.dest_start, alignment.dest_end
+            )
+            matched = raw_request[start:end].strip(" ,.;:-")
+            if len(matched) >= max(8, int(len(cleaned) * 0.7)):
+                adj_start = raw_request.find(matched, start)
+                if adj_start != -1:
+                    return VerifiedSpan(
+                        quote=matched,
+                        start_char=adj_start,
+                        end_char=adj_start + len(matched),
+                    )
 
     return None
 
@@ -118,6 +160,18 @@ def apply_evidence_lock(
                 status = "unclear"
                 downgraded_reason = (
                     "Evidence Lock: Claimed phrase could not be verified verbatim in the original request."
+                )
+                stats.downgraded += 1
+            elif req.category == "date" and span and VAGUE_DATE_ONLY_RE.search(span.quote) and not CONCRETE_DATE_TOKEN_RE.search(span.quote):
+                status = "unclear"
+                downgraded_reason = (
+                    "Evidence Lock: Timeline quote uses subjective urgency wording instead of a concrete date."
+                )
+                stats.downgraded += 1
+            elif req.category == "budget" and span and VAGUE_BUDGET_ONLY_RE.search(span.quote) and not NUMERIC_BUDGET_RE.search(span.quote):
+                status = "unclear"
+                downgraded_reason = (
+                    "Evidence Lock: Budget quote lacks a numeric amount or range."
                 )
                 stats.downgraded += 1
             else:

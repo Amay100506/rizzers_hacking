@@ -133,11 +133,29 @@ export const api = {
 
   exportArtifact: (
     versionId: string,
-    format: "markdown" | "qa_checklist" | "client_email"
+    format: "markdown" | "plain" | "qa_checklist" | "client_email" | "client_chat",
+    tone: "friendly" | "formal" = "friendly"
   ) =>
     apiFetch<{ format: string; filename: string; content: string }>(
-      `/api/versions/${versionId}/export?format=${format}`
+      `/api/versions/${versionId}/export?format=${format}&tone=${tone}`
     ),
+
+  parseUpload: async (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`${API_BASE}/api/parse-upload`, {
+      method: "POST",
+      body: form,
+    });
+    if (!res.ok) {
+      throw new Error(`Upload failed (${res.status})`);
+    }
+    return res.json() as Promise<{
+      project_title: string;
+      client_name: string | null;
+      raw_request: string;
+    }>;
+  },
 
   updateBrief: (
     versionId: string,

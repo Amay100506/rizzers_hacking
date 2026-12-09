@@ -68,3 +68,37 @@ def test_prompt_injection_scanner_flags_attacks():
     )
     warnings = scan_for_prompt_injection(malicious)
     assert len(warnings) >= 2
+
+
+def test_rapidfuzz_aligns_minor_punctuation_drift_but_rejects_fabrications():
+    raw = "Build a modern e-commerce website with Stripe checkout."
+    fuzzy_span = find_verbatim_span(raw, "modern ecommerce website")
+    assert fuzzy_span is not None
+    assert "e-commerce website" in fuzzy_span.quote
+
+    fake_span = find_verbatim_span(raw, "mobile iOS app with dark mode")
+    assert fake_span is None
+
+
+def test_evidence_lock_downgrades_vague_date_and_budget_even_if_verbatim():
+    raw = "Build a website quickly on a low budget."
+    reqs = [
+        RawExtractedRequirement(
+            category="date",
+            status="confirmed",
+            title="Timeline",
+            description="Quick delivery",
+            evidence_quote="quickly",
+        ),
+        RawExtractedRequirement(
+            category="budget",
+            status="confirmed",
+            title="Budget",
+            description="Low budget",
+            evidence_quote="low budget",
+        ),
+    ]
+    locked, stats = apply_evidence_lock(raw, reqs)
+    assert stats.downgraded == 2
+    assert locked[0].status == "unclear"
+    assert locked[1].status == "unclear"

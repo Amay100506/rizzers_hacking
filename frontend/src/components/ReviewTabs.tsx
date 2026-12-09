@@ -3,16 +3,18 @@
 import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Check,
   ClipboardList,
   FileText,
   GitBranch,
   HelpCircle,
-  Lock,
   MessageCircleQuestion,
   Minus,
   Plus,
+  Send,
+  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import type {
@@ -97,33 +99,55 @@ export function ReviewTabs({
 
   if (!version) {
     return (
-      <section className="flex min-h-[430px] flex-col items-center justify-center rounded-xl border border-dashed border-zinc-300 bg-white p-8 text-center">
-        <h3 className="text-base font-semibold tracking-tight text-zinc-950">
+      <section className="sf-card sf-grid-hero relative flex min-h-[470px] flex-col items-center justify-center overflow-hidden rounded-2xl p-8 text-center sm:p-10">
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-700 shadow-2xs">
+          <ShieldCheck className="h-3.5 w-3.5 text-zinc-950" />
+          Evidence-Locked Brief Engine
+        </div>
+
+        <h3 className="mt-4 max-w-md text-xl font-semibold tracking-tight text-zinc-950 sm:text-2xl">
           How ScopeForge Works
         </h3>
 
-        <div className="mt-5 grid w-full max-w-lg grid-cols-1 gap-3 text-left sm:grid-cols-3">
-          <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5">
-            <div className="font-mono-meta text-xs font-bold text-zinc-950">
-              01 / PASTE
+        <div className="mt-7 grid w-full max-w-xl grid-cols-1 gap-3.5 text-left sm:grid-cols-3">
+          <div className="group rounded-xl border border-zinc-200/90 bg-white/95 p-4 shadow-2xs transition hover:-translate-y-0.5 hover:border-zinc-950 hover:shadow-md">
+            <div className="flex items-center justify-between">
+              <span className="font-mono-meta text-[11px] font-bold text-zinc-400 group-hover:text-zinc-950">
+                01 / PASTE
+              </span>
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-100 text-zinc-900 group-hover:bg-zinc-950 group-hover:text-white">
+                <FileText className="h-3.5 w-3.5" />
+              </div>
             </div>
-            <div className="mt-1 text-xs text-zinc-600">
+            <div className="mt-3 text-xs font-medium leading-relaxed text-zinc-600">
               Drop in any messy client email or chat message.
             </div>
           </div>
-          <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5">
-            <div className="font-mono-meta text-xs font-bold text-zinc-950">
-              02 / CHECK GAPS
+
+          <div className="group rounded-xl border border-zinc-200/90 bg-white/95 p-4 shadow-2xs transition hover:-translate-y-0.5 hover:border-zinc-950 hover:shadow-md">
+            <div className="flex items-center justify-between">
+              <span className="font-mono-meta text-[11px] font-bold text-zinc-400 group-hover:text-zinc-950">
+                02 / AUDIT
+              </span>
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-100 text-zinc-900 group-hover:bg-zinc-950 group-hover:text-white">
+                <ShieldCheck className="h-3.5 w-3.5" />
+              </div>
             </div>
-            <div className="mt-1 text-xs text-zinc-600">
+            <div className="mt-3 text-xs font-medium leading-relaxed text-zinc-600">
               See what’s confirmed, vague, or missing.
             </div>
           </div>
-          <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5">
-            <div className="font-mono-meta text-xs font-bold text-zinc-950">
-              03 / SEND BRIEF
+
+          <div className="group rounded-xl border border-zinc-200/90 bg-white/95 p-4 shadow-2xs transition hover:-translate-y-0.5 hover:border-zinc-950 hover:shadow-md">
+            <div className="flex items-center justify-between">
+              <span className="font-mono-meta text-[11px] font-bold text-zinc-400 group-hover:text-zinc-950">
+                03 / DELIVER
+              </span>
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-100 text-zinc-900 group-hover:bg-zinc-950 group-hover:text-white">
+                <Send className="h-3.5 w-3.5" />
+              </div>
             </div>
-            <div className="mt-1 text-xs text-zinc-600">
+            <div className="mt-3 text-xs font-medium leading-relaxed text-zinc-600">
               Ask client questions & export a clean brief.
             </div>
           </div>
@@ -132,10 +156,11 @@ export function ReviewTabs({
         <button
           type="button"
           onClick={onRunQuickDemo}
-          className="mt-6 inline-flex items-center gap-2 rounded-lg bg-zinc-950 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800"
+          className="mt-8 inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-xs font-semibold text-white shadow-[0_6px_20px_-4px_rgba(9,9,11,0.4)] transition hover:-translate-y-0.5 hover:bg-zinc-800 active:translate-y-0"
         >
           <Sparkles className="h-3.5 w-3.5" />
           Try 1-Click Live Demo
+          <ArrowRight className="h-3.5 w-3.5 opacity-80" />
         </button>
       </section>
     );
@@ -182,14 +207,14 @@ export function ReviewTabs({
   ) => {
     if (items.length === 0) return null;
     return (
-      <div className="space-y-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-700">
+      <div className="space-y-2.5">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-zinc-600">
           {icon}
           <span>
             {title} ({items.length})
           </span>
         </div>
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {items.map((req) => (
             <RequirementCard
               key={req.id}
@@ -213,34 +238,34 @@ export function ReviewTabs({
   }[] = [
     {
       id: "review",
-      label: "1. What's Clear vs. Missing",
+      label: "1. Review",
       icon: <ClipboardList className="h-3.5 w-3.5" />,
       badge: version.requirements.length,
     },
     {
       id: "questions",
-      label: "2. Ask Client",
+      label: "2. Questions",
       icon: <MessageCircleQuestion className="h-3.5 w-3.5" />,
       badge: openQuestionsCount,
     },
     {
       id: "brief",
-      label: "3. Editable Brief",
+      label: "3. Brief",
       icon: <FileText className="h-3.5 w-3.5" />,
     },
     {
       id: "dna",
-      label: "Versions",
+      label: "4. Versions",
       icon: <GitBranch className="h-3.5 w-3.5" />,
       badge: allVersions.length,
     },
   ];
 
   return (
-    <section className="flex flex-col rounded-xl border border-zinc-200 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+    <section className="sf-card flex flex-col overflow-hidden rounded-2xl">
       {/* Tabs */}
-      <div className="no-print flex items-center justify-between overflow-x-auto border-b border-zinc-200 bg-zinc-50/70 px-3 pt-1.5">
-        <div className="flex">
+      <div className="no-print flex items-center justify-between overflow-x-auto border-b border-zinc-200/80 bg-zinc-50/70 px-3.5 py-2">
+        <div className="inline-flex gap-1 rounded-xl bg-zinc-100/90 p-1">
           {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -248,10 +273,10 @@ export function ReviewTabs({
                 key={tab.id}
                 type="button"
                 onClick={() => onChangeTab(tab.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-semibold transition ${
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
                   isActive
-                    ? "border-zinc-950 text-zinc-950"
-                    : "border-transparent text-zinc-500 hover:text-zinc-900"
+                    ? "bg-white text-zinc-950 shadow-xs"
+                    : "text-zinc-500 hover:text-zinc-900"
                 }`}
               >
                 {tab.icon}
@@ -261,7 +286,7 @@ export function ReviewTabs({
                     className={`font-mono-meta rounded-full px-1.5 py-0.5 text-[10px] ${
                       isActive
                         ? "bg-zinc-950 text-white"
-                        : "bg-zinc-200 text-zinc-700"
+                        : "bg-zinc-200/80 text-zinc-700"
                     }`}
                   >
                     {tab.badge}
@@ -271,26 +296,20 @@ export function ReviewTabs({
             );
           })}
         </div>
-
-        {readOnly && (
-          <span className="mr-2 inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-zinc-900">
-            <Lock className="h-3.5 w-3.5" /> Approved
-          </span>
-        )}
       </div>
 
       {/* Tab Content */}
-      <div className="p-4">
+      <div className="p-4 sm:p-5">
         {activeTab === "review" && (
           <div className="space-y-4">
             {version.conflicts.length > 0 && (
-              <div className="space-y-1 rounded-xl border border-zinc-900 bg-zinc-950 p-3.5 text-white">
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
+              <div className="space-y-1.5 rounded-xl border border-zinc-950 bg-zinc-950 p-4 text-white shadow-sm">
+                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider">
                   <AlertTriangle className="h-3.5 w-3.5 text-white" />
                   Conflicts Detected
                 </div>
                 {version.conflicts.map((c, idx) => (
-                  <div key={idx} className="text-xs text-zinc-300">
+                  <div key={idx} className="text-xs leading-relaxed text-zinc-300">
                     <strong className="text-white">{c.title}:</strong>{" "}
                     {c.description}
                   </div>
@@ -322,8 +341,8 @@ export function ReviewTabs({
                     onClick={() => setStatusFilter(f.id)}
                     className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                       statusFilter === f.id
-                        ? "bg-zinc-950 text-white"
-                        : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 hover:text-zinc-950"
+                        ? "bg-zinc-950 text-white shadow-2xs"
+                        : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200/80 hover:text-zinc-950"
                     }`}
                   >
                     {f.label}
@@ -335,7 +354,7 @@ export function ReviewTabs({
                 <button
                   type="button"
                   onClick={() => setShowAddForm(!showAddForm)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 hover:border-zinc-400"
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 shadow-2xs transition hover:border-zinc-950"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add
                 </button>
@@ -345,7 +364,7 @@ export function ReviewTabs({
             {showAddForm && !readOnly && (
               <form
                 onSubmit={handleAddSubmit}
-                className="space-y-2 rounded-xl border border-zinc-300 bg-zinc-50 p-3"
+                className="space-y-2.5 rounded-xl border border-zinc-300 bg-zinc-50/80 p-3.5"
               >
                 <div className="grid grid-cols-2 gap-2">
                   <select
@@ -353,7 +372,7 @@ export function ReviewTabs({
                     onChange={(e) =>
                       setNewStatus(e.target.value as RequirementStatus)
                     }
-                    className="rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs"
+                    className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-zinc-950"
                   >
                     <option value="confirmed">Confirmed</option>
                     <option value="unclear">Unclear</option>
@@ -364,7 +383,7 @@ export function ReviewTabs({
                     onChange={(e) =>
                       setNewCat(e.target.value as RequirementCategory)
                     }
-                    className="rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs"
+                    className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-zinc-950"
                   >
                     <option value="deliverable">deliverable</option>
                     <option value="feature">feature</option>
@@ -383,33 +402,33 @@ export function ReviewTabs({
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                   placeholder="Title"
-                  className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-zinc-950"
                 />
                 <input
                   type="text"
                   value={newDesc}
                   onChange={(e) => setNewDesc(e.target.value)}
                   placeholder="Details (optional)"
-                  className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-zinc-950"
                 />
                 <input
                   type="text"
                   value={newQuote}
                   onChange={(e) => setNewQuote(e.target.value)}
                   placeholder="Quote from request (optional)"
-                  className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-zinc-950"
                 />
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setShowAddForm(false)}
-                    className="rounded-lg border border-zinc-200 bg-white px-3 py-1 text-xs"
+                    className="rounded-lg border border-zinc-200 bg-white px-3 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="rounded-lg bg-zinc-950 px-3 py-1 text-xs font-semibold text-white"
+                    className="rounded-lg bg-zinc-950 px-3 py-1 text-xs font-semibold text-white hover:bg-zinc-800"
                   >
                     Add
                   </button>
@@ -444,8 +463,8 @@ export function ReviewTabs({
                 )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3">
-              <span className="text-xs text-zinc-500">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3.5">
+              <span className="text-xs text-zinc-400">
                 Click any quote above to highlight it in the client message.
               </span>
               <div className="flex items-center gap-2">
@@ -453,16 +472,16 @@ export function ReviewTabs({
                   <button
                     type="button"
                     onClick={() => onChangeTab("questions")}
-                    className="inline-flex items-center gap-1 rounded-lg bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-zinc-800"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-zinc-800"
                   >
-                    Next: Ask Client ({openQuestionsCount}){" "}
+                    Next: Ask Client ({openQuestionsCount})
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => onChangeTab("brief")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 transition hover:border-zinc-400"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-800 shadow-2xs transition hover:border-zinc-950"
                 >
                   Open Brief <ArrowRight className="h-3.5 w-3.5" />
                 </button>
@@ -472,32 +491,86 @@ export function ReviewTabs({
         )}
 
         {activeTab === "questions" && (
-          <QuestionsPane
-            questions={version.questions}
-            projectTitle={version.brief_data.project_title}
-            confirmedItemsSummary={confirmedItems.map((r) => r.title)}
-            readOnly={readOnly}
-            onAnswerQuestion={onAnswerQuestion}
-            onApplyClientReply={onApplyClientReply}
-            onOpenBrief={() => onChangeTab("brief")}
-          />
+          <div className="space-y-4">
+            <QuestionsPane
+              versionId={version.id}
+              questions={version.questions}
+              readOnly={readOnly}
+              onAnswerQuestion={onAnswerQuestion}
+              onApplyClientReply={onApplyClientReply}
+              onOpenBrief={() => onChangeTab("brief")}
+            />
+            <div className="flex items-center justify-between border-t border-zinc-100 pt-3.5">
+              <button
+                type="button"
+                onClick={() => onChangeTab("review")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-2xs transition hover:border-zinc-950 hover:text-zinc-950"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Back to Review
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTab("brief")}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-zinc-800"
+              >
+                Next: Edit Brief <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
         )}
 
         {activeTab === "brief" && (
-          <EditableBriefPane
-            version={version}
-            readOnly={readOnly}
-            onSaveBrief={onSaveBrief}
-          />
+          <div className="space-y-4">
+            <EditableBriefPane
+              version={version}
+              readOnly={readOnly}
+              onSaveBrief={onSaveBrief}
+            />
+            <div className="no-print flex items-center justify-between border-t border-zinc-100 pt-3.5">
+              <button
+                type="button"
+                onClick={() => onChangeTab("questions")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-2xs transition hover:border-zinc-950 hover:text-zinc-950"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Back to Questions
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTab("dna")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-800 shadow-2xs transition hover:border-zinc-950"
+              >
+                Next: Compare Versions ({allVersions.length}){" "}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
         )}
 
         {activeTab === "dna" && (
-          <ProjectDnaPane
-            projectId={version.project_id}
-            versions={allVersions}
-            activeVersionId={version.id}
-            onSelectVersion={onSelectVersion}
-          />
+          <div className="space-y-4">
+            <ProjectDnaPane
+              projectId={version.project_id}
+              versions={allVersions}
+              activeVersionId={version.id}
+              onSelectVersion={onSelectVersion}
+            />
+            <div className="flex items-center justify-between border-t border-zinc-100 pt-3.5">
+              <button
+                type="button"
+                onClick={() => onChangeTab("brief")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-2xs transition hover:border-zinc-950 hover:text-zinc-950"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Back to Brief
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTab("review")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-800 shadow-2xs transition hover:border-zinc-950"
+              >
+                Back to Review <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </section>

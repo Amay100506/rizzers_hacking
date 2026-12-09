@@ -130,9 +130,24 @@ def test_end_to_end_project_lifecycle():
         assert qa_export.status_code == 200
         assert "QA Acceptance Checklist" in qa_export.json()["content"]
 
-        email_export = client.get(f"/api/versions/{v1_id}/export", params={"format": "client_email"})
+        email_export = client.get(f"/api/versions/{v1_id}/export", params={"format": "client_email", "tone": "formal"})
         assert email_export.status_code == 200
-        assert "Subject: Quick questions" in email_export.json()["content"]
+        assert "Scope Clarifications" in email_export.json()["content"]
+
+        chat_export = client.get(f"/api/versions/{v1_id}/export", params={"format": "client_chat"})
+        assert chat_export.status_code == 200
+        assert "Quick questions for" in chat_export.json()["content"]
+
+        plain_export = client.get(f"/api/versions/{v1_id}/export", params={"format": "plain"})
+        assert plain_export.status_code == 200
+        assert "Timeline" in plain_export.json()["content"]
+
+        eml = b"From: Sarah <sarah@acme.io>\r\nSubject: Patient Portal Redesign\r\n\r\nBuild a 4-page patient portal by June 1, 2027."
+        up = client.post("/api/parse-upload", files={"file": ("portal.eml", eml, "message/rfc822")})
+        assert up.status_code == 200
+        assert up.json()["project_title"] == "Patient Portal Redesign"
+        assert up.json()["client_name"] == "Sarah"
+        assert "4-page patient portal" in up.json()["raw_request"]
 
 
 def test_supabase_database_url_normalization():
@@ -175,3 +190,33 @@ def test_apply_client_reply_resolves_multiple_gaps_at_once():
         assert "$5,000" in updated["brief_data"]["budget_and_pricing"]
         assert "2 rounds of revision" in updated["brief_data"]["definition_of_done"]
         assert any(q["is_resolved"] for q in updated["questions"])
+
+
+def test_parse_upload_supports_docx_files():
+    import io
+    import docx
+
+    doc = docx.Document()
+    doc.core_properties.title = "Vendor RFP"
+    doc.core_properties.author = "Elena Vance"
+    doc.add_paragraph("Build a B2B inventory portal with barcode scanning.")
+    buf = io.BytesIO()
+    doc.save(buf)
+    buf.seek(0)
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/parse-upload",
+            files={
+                "file": (
+                    "rfp.docx",
+                    buf.getvalue(),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["project_title"] == "Vendor RFP"
+        assert data["client_name"] == "Elena Vance"
+        assert "B2B inventory portal" in data["raw_request"]

@@ -40,8 +40,15 @@ def _ensure_draft(version: BriefVersion) -> None:
 
 
 @router.get("/projects", response_model=list[ProjectSummaryOut])
-def list_projects(db: Session = Depends(get_db)):
-    projects = db.query(Project).order_by(Project.updated_at.desc()).all()
+def list_projects(
+    q: str | None = Query(default=None, max_length=120),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Project)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        query = query.filter((Project.title.ilike(like)) | (Project.client_name.ilike(like)))
+    projects = query.order_by(Project.updated_at.desc()).all()
     summaries: list[ProjectSummaryOut] = []
     for p in projects:
         latest = p.versions[0] if p.versions else None
@@ -431,14 +438,20 @@ def approve_version(
 @router.get("/versions/{version_id}/export")
 def export_version_artifact(
     version_id: str,
-    format: str = Query(default="markdown", pattern="^(markdown|qa_checklist|client_email)$"),
+    format: str = Query(
+        default="markdown",
+        pattern="^(markdown|plain|qa_checklist|client_email|client_chat)$",
+    ),
+    tone: str = Query(default="friendly", pattern="^(friendly|formal)$"),
     db: Session = Depends(get_db),
 ):
-    """Export a confirmed-only Markdown brief, QA acceptance checklist, or client clarification email."""
+    """Export a confirmed-only brief (markdown/plain), QA checklist, or client clarification message."""
     version = _get_version_or_404(db, version_id)
     brief = version.brief_data_json or {}
+    checklist = version.checklist_json or []
     title = brief.get("project_title", "Project Brief")
     client = brief.get("client_name", "To be confirmed")
+    slug = title.lower().replace(" ", "-")
 
     if format == "qa_checklist":
         lines = [f"# QA Acceptance Checklist — {title} (v{version.version_number})", ""]
@@ -451,27 +464,46 @@ def export_version_artifact(
             lines.extend(["", "## Blocked / To Be Confirmed Before QA"])
             for r in unresolved:
                 lines.append(f"- [ ] Resolve: {r.title} ({r.status})")
-        return {"format": format, "filename": f"{title.lower().replace(' ', '-')}-qa.md", "content": "\n".join(lines)}
+        return {"format": format, "filename": f"{slug}-qa.md", "content": "\n".join(lines)}
+
+    if format == "client_chat":
+        open_qs = [q for q in version.questions if not q.is_resolved]
+        target_qs = open_qs if open_qs else version.questions
+        lines = [f"Quick questions for *{title}*:", ""]
+        for idx, q in enumerate(target_qs, 1):
+            lines.append(f"{idx}. {q.question}")
+        return {"format": format, "filename": f"{slug}-chat.txt", "content": "\n".join(lines)}
 
     if format == "client_email":
         open_qs = [q for q in version.questions if not q.is_resolved]
-        confirmed_titles = [r.title for r in version.requirements if r.status == "confirmed"][:5]
-        lines = [
-            f"Subject: Quick questions — {title}",
-            "",
-            "Hi,",
-            "",
-        ]
-        if confirmed_titles:
-            lines.append("Confirmed so far:")
-            lines.extend([f"• {t}" for t in confirmed_titles])
+        target_qs = open_qs if open_qs else version.questions
+        confirmed_titles = [
+            r.title for r in version.requirements if r.status == "confirmed" and r.category != "exclusion"
+        ][:4]
+
+        if tone == "formal":
+            lines = [f"Subject: Scope Clarifications — {title}", "", "Hello,", ""]
+            if confirmed_titles:
+                lines.append("Confirmed so far:")
+                lines.extend([f"• {t}" for t in confirmed_titles])
+                lines.append("")
+            lines.append("Please confirm the following items to finalize the project brief:")
             lines.append("")
-        lines.append(f"Could you confirm these {len(open_qs)} points before we start?")
-        lines.append("")
-        for idx, q in enumerate(open_qs, 1):
-            lines.append(f"{idx}. [{q.priority.upper()}] {q.question}")
-        lines.extend(["", "Thanks!"])
-        return {"format": format, "filename": f"{title.lower().replace(' ', '-')}-questions.txt", "content": "\n".join(lines)}
+            for idx, q in enumerate(target_qs, 1):
+                lines.append(f"{idx}. [{q.priority.upper()}] {q.question}")
+            lines.extend(["", "Best regards,"])
+        else:
+            lines = [f"Subject: Quick questions — {title}", "", "Hi,", ""]
+            if confirmed_titles:
+                lines.append("Confirmed so far:")
+                lines.extend([f"• {t}" for t in confirmed_titles])
+                lines.append("")
+            lines.append(f"Could you confirm these {len(target_qs)} points before we start?")
+            lines.append("")
+            for idx, q in enumerate(target_qs, 1):
+                lines.append(f"{idx}. {q.question}")
+            lines.extend(["", "Thanks!"])
+        return {"format": format, "filename": f"{slug}-questions.txt", "content": "\n".join(lines)}
 
     md_lines = [
         f"# {title}",
@@ -487,16 +519,40 @@ def export_version_artifact(
         "## Features",
         *[f"- {f}" for f in brief.get("features", ["To be confirmed"])],
         "",
-        "## Timeline",
-        brief.get("timeline_and_deadlines", "To be confirmed"),
-        "",
-        "## Budget",
-        brief.get("budget_and_pricing", "To be confirmed"),
-        "",
-        "## Ownership & Content",
-        brief.get("responsibilities_and_content", "To be confirmed"),
-        "",
-        "## Definition of Done",
-        brief.get("definition_of_done", "To be confirmed"),
+        "## Tech & Constraints",
+        *[f"- {c}" for c in brief.get("constraints", ["To be confirmed"])],
     ]
-    return {"format": "markdown", "filename": f"{title.lower().replace(' ', '-')}-brief.md", "content": "\n".join(md_lines)}
+    out_of_scope = brief.get("out_of_scope") or []
+    if out_of_scope:
+        md_lines.extend(["", "## Out of Scope", *[f"- {o}" for o in out_of_scope]])
+    md_lines.extend(
+        [
+            "",
+            "## Timeline",
+            brief.get("timeline_and_deadlines", "To be confirmed"),
+            "",
+            "## Budget",
+            brief.get("budget_and_pricing", "To be confirmed"),
+            "",
+            "## Ownership & Content",
+            brief.get("responsibilities_and_content", "To be confirmed"),
+            "",
+            "## Definition of Done",
+            brief.get("definition_of_done", "To be confirmed"),
+            "",
+            "## Checklist",
+            *[
+                f"- [{'x' if c.get('checked') else ' '}] {c.get('title')} ({'Confirmed' if c.get('status') == 'confirmed' else 'To be confirmed'})"
+                for c in checklist
+            ],
+        ]
+    )
+    if (brief.get("custom_notes") or "").strip():
+        md_lines.extend(["", "## Notes", brief["custom_notes"]])
+
+    content = "\n".join(md_lines)
+    if format == "plain":
+        content = content.replace("# ", "").replace("## ", "").replace("**", "")
+        return {"format": "plain", "filename": f"{slug}-brief.txt", "content": content}
+
+    return {"format": "markdown", "filename": f"{slug}-brief.md", "content": content}

@@ -5,6 +5,7 @@ directly onto open ClarificationQuestions and Missing/Unclear RequirementItems.
 """
 
 import re
+from rapidfuzz import fuzz
 from sqlalchemy.orm import Session
 
 from app.models import AuditEvent, BriefVersion, RequirementItem
@@ -25,6 +26,25 @@ def _find_clause(clauses: list[str], pattern: re.Pattern[str]) -> str | None:
         if pattern.search(c):
             return c
     return None
+
+
+def _fuzzy_match_clause(
+    clauses: list[str], target_texts: list[str], min_score: float = 64.0
+) -> str | None:
+    """Use RapidFuzz token_set_ratio to match an open question to a reply clause."""
+    best_clause: str | None = None
+    best_score = min_score
+    for clause in clauses:
+        if len(clause) < 6:
+            continue
+        for target in target_texts:
+            if not target:
+                continue
+            score = fuzz.token_set_ratio(clause.lower(), target.lower())
+            if score > best_score:
+                best_score = score
+                best_clause = clause
+    return best_clause
 
 
 def apply_client_reply_to_version(
@@ -113,10 +133,17 @@ def apply_client_reply_to_version(
             mapped_cat = q_cat_to_req_cat.get(q.category)
             if mapped_cat and mapped_cat in resolved_by_cat:
                 ans = resolved_by_cat[mapped_cat]
+            else:
+                ans = _fuzzy_match_clause(
+                    clauses,
+                    [q.question, *(q.suggested_answers_json or [])],
+                    min_score=64.0,
+                )
 
         if ans:
             q.client_answer = ans
             q.is_resolved = True
+            resolved_count += 1
 
     db.flush()
     db.refresh(version)

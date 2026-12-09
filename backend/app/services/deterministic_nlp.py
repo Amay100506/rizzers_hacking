@@ -1,10 +1,13 @@
-"""Deterministic 6-Stage NLP Analyzer (Domain-Aware + Negation/Exclusion Support).
+"""Dynamic Linguistic & Domain-Agnostic 6-Stage NLP Analyzer.
 
-Produces genuine, evidence-backed extraction from any pasted project request without
-fabricating deadlines, prices, features, or responsibilities.
+Extracts deliverables, features, user roles, integrations, constraints, dates,
+budgets, responsibilities, exclusions, and domain-specific gaps dynamically from
+any client request without relying on hardcoded industry templates.
 """
 
 import re
+
+from dateparser.search import search_dates
 
 from app.schemas import (
     RawClarificationQuestion,
@@ -14,70 +17,10 @@ from app.schemas import (
 from app.services.vague_detector import detect_conflicts, detect_vague_terms
 
 
-def _split_sentences(text: str) -> list[str]:
-    """Split text into clean sentences/clauses while keeping original phrasing intact."""
-    parts = re.split(r"(?<=[.!?])\s+|\n+|(?<=;)\s+", text.strip())
-    return [p.strip() for p in parts if p.strip()]
-
-
 NEGATION_PREFIX_RE = re.compile(
     r"\b(?:no|not|don't\s+need|do\s+not\s+need|don't\s+want|without|skip|exclude|excluding|omit|not\s+required|phase\s*2(?:\s*only)?|later\s+phase)\b",
     re.I,
 )
-
-
-def _is_negated_in_clause(clause: str, match_start_in_clause: int) -> bool:
-    """Check if the matched keyword is preceded closely by a negation/exclusion phrase."""
-    window = clause[max(0, match_start_in_clause - 40) : match_start_in_clause]
-    return bool(NEGATION_PREFIX_RE.search(window))
-
-
-def _find_positive_clause(sentences: list[str], pattern: re.Pattern[str]) -> str | None:
-    for s in sentences:
-        m = pattern.search(s)
-        if m and not _is_negated_in_clause(s, m.start()):
-            return s
-    return None
-
-
-def _extract_exclusions(sentences: list[str]) -> list[tuple[str, str]]:
-    """Extract explicit client exclusions / out-of-scope / Phase-2 deferrals."""
-    exclusions: list[tuple[str, str]] = []
-    excl_re = re.compile(
-        r"\b(?:no\s+(?:need\s+for\s+)?|don't\s+need\s+(?:a|an)?\s*|do\s+not\s+(?:need|include)\s+|without\s+|skip\s+(?:the\s+)?|exclude\s+|out\s+of\s+scope[:\s]+|phase\s*2[:\s]+)([a-z0-9\s\-/&]{3,55})",
-        re.I,
-    )
-    for s in sentences:
-        for m in excl_re.finditer(s):
-            subject = re.split(r"[.,;!?]|\b(?:for\s+now|right\s+now|yet|initially)\b", m.group(1))[0].strip()
-            if len(subject) >= 3 and subject.lower() not in {"rush", "worries", "problem"}:
-                exclusions.append((f"Excluded: {subject.title()}", s))
-    return exclusions
-
-
-DELIVERABLE_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
-    ("E-commerce Website", "Build an online store / e-commerce platform.", re.compile(r"\be-?commerce\b|\bonline\s*store\b|\bshop(?:ping)?\s*(?:site|website|platform)\b", re.I)),
-    ("Website / Web Application", "Build a website or web application.", re.compile(r"\b(website|web\s*app(?:lication)?|web\s*portal|site)\b", re.I)),
-    ("Mobile Application", "Build a mobile application (iOS/Android).", re.compile(r"\b(mobile\s*app|ios\s*app|android\s*app|react\s*native|flutter)\b", re.I)),
-    ("Landing Page", "Create a marketing or product landing page.", re.compile(r"\blanding\s*page\b", re.I)),
-    ("Admin Dashboard / Portal", "Provide an administration dashboard or internal portal.", re.compile(r"\b(admin\s*(?:panel|dashboard|portal)|dashboard|backoffice)\b", re.I)),
-    ("REST API / Backend Service", "Develop backend APIs or service endpoints.", re.compile(r"\b(api|backend|server|microservice)\b", re.I)),
-    ("Website Redesign", "Redesign an existing website or interface.", re.compile(r"\b(redesign|revamp|refresh)\b", re.I)),
-]
-
-FEATURE_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
-    ("Payment Processing", "Support payment collection or checkout.", re.compile(r"\b(payments?|checkout|stripe|razorpay|paypal|billing|subscriptions?)\b", re.I)),
-    ("User Accounts & Authentication", "Provide user registration, login, or account management.", re.compile(r"\b(user\s*accounts?|login|sign\s*up|auth(?:entication)?|profiles?|sso)\b", re.I)),
-    ("Search & Filtering", "Allow users to search or filter records/products.", re.compile(r"\b(search|filter(?:ing)?|sorting)\b", re.I)),
-    ("Booking / Scheduling", "Enable appointment booking, reservations, or calendar scheduling.", re.compile(r"\b(booking|scheduling|appointments?|calendar|reservations?)\b", re.I)),
-    ("Notifications & Email Alerts", "Send automated emails, SMS, or push notifications.", re.compile(r"\b(notifications?|email\s*alerts?|sms|push\s*alerts?|reminders?)\b", re.I)),
-    ("Content Management (CMS / Blog)", "Allow editing content, pages, or blog posts.", re.compile(r"\b(cms|blog|manage\s*content|edit\s*pages)\b", re.I)),
-    ("Analytics & Reporting", "Display metrics, reports, or exportable summaries.", re.compile(r"\b(analytics|reporting|reports?|metrics|export\s*(?:csv|pdf))\b", re.I)),
-    ("Contact / Lead Capture Form", "Include a contact, inquiry, or quote request form.", re.compile(r"\b(contact\s*form|lead\s*form|inquiry\s*form|newsletter)\b", re.I)),
-    ("Role-Based Access Control", "Support distinct user roles and permissions.", re.compile(r"\b(roles?|permissions?|rbac|multi[- ]tenant)\b", re.I)),
-    ("Third-Party Integrations", "Integrate with external tools or APIs.", re.compile(r"\b(integrat(?:e|ion|ions)|webhook|crm|slack|zapier|erp)\b", re.I)),
-    ("File Upload / Media Management", "Allow uploading or managing documents/media.", re.compile(r"\b(upload|file\s*management|attachments?|gallery)\b", re.I)),
-]
 
 CONCRETE_DATE_RE = re.compile(
     r"\b(?:"
@@ -102,65 +45,177 @@ BUDGET_RE = re.compile(
     re.I,
 )
 
-TECH_CONSTRAINT_RE = re.compile(
-    r"\b(react|next\.?js|vue|angular|wordpress|shopify|webflow|django|fastapi|python|node\.?js|postgres(?:ql)?|mysql|mongodb|aws|vercel|docker|tailwind|stripe|razorpay|gdpr|hipaa|wcag|seo)\b",
+TECH_COMPLIANCE_RE = re.compile(
+    r"\b(react|next\.?js|vue|angular|wordpress|shopify|webflow|django|fastapi|python|node\.?js|postgres(?:ql)?|mysql|mongodb|supabase|firebase|aws|gcp|azure|vercel|docker|tailwind|stripe|razorpay|paypal|sap|salesforce|hubspot|twilio|webrtc|oauth2?|sso|gdpr|hipaa|soc2|pci[- ]dss|wcag|iso\s*27001|seo)\b",
     re.I,
 )
 
 RESPONSIBILITY_RE = re.compile(
-    r"\b(we(?:'ll|\s+will)\s+(?:provide|supply|send|handle|manage)|client\s+(?:provides?|supplies?|will\s+send)|you(?:'ll|\s+will)\s+(?:handle|host|deploy|write|design)|our\s+team\s+will|copy\s+and\s+images\s+(?:are|will\s+be)\s+(?:ready|provided)|hosting\s+(?:is|will\s+be))\b",
+    r"\b(we(?:'ll|\s+will)\s+(?:provide|supply|send|handle|manage|host)|client\s+(?:provides?|supplies?|will\s+send|manages?)|you(?:'ll|\s+will)\s+(?:handle|host|deploy|write|design|manage)|our\s+team\s+will|copy\s+and\s+images\s+(?:are|will\s+be)\s+(?:ready|provided)|hosting\s+(?:is|will\s+be))\b",
     re.I,
 )
 
 CONTENT_MENTION_RE = re.compile(
-    r"\b(copy|text|content|images?|photos?|videos?|logo|branding|brand\s*guidelines?|assets?)\b",
+    r"\b(copy|text|content|images?|photos?|videos?|logo|branding|brand\s*guidelines?|assets?|product\s+data)\b",
     re.I,
 )
 
 PAGE_COUNT_RE = re.compile(
-    r"\b(\d+\s*pages?(?:\s*:\s*[^.!?]+)?|home\s*page|about\s*page|pricing\s*page|contact\s*page|product\s*pages?)\b",
+    r"\b(\d+\s*(?:pages?|screens?|views?|modules?)(?:\s*:\s*[^.!?]+)?|home\s*page|about\s*page|pricing\s*page|contact\s*page|product\s*pages?)\b",
     re.I,
 )
 
 DOD_RE = re.compile(
-    r"\b(definition\s+of\s+done|acceptance\s+criteria|revisions?|qa|testing|launch\s+checklist|handoff|handover|staging|sign[- ]off)\b",
+    r"\b(definition\s+of\s+done|acceptance\s+criteria|revisions?|qa|testing|uat|launch\s+checklist|handoff|handover|staging|sign[- ]off|sla|uptime)\b",
+    re.I,
+)
+
+DELIVERABLE_NOUN_RE = re.compile(
+    r"\b((?:[a-z0-9\-]+\s+){0,3}(?:platform|portal|website|web\s*app(?:lication)?|mobile\s*app|application|system|dashboard|tracker|storefront|e-?commerce(?:\s+(?:site|website|store))?|landing\s*page|api|backend|service|redesign|marketplace|crm|erp))\b",
+    re.I,
+)
+
+ROLE_RE = re.compile(
+    r"\b(patients?|doctors?|clinicians?|admins?|administrators?|vendors?|sellers?|buyers?|customers?|drivers?|managers?|operators?|students?|teachers?|employees?|staff|tenants?)\b",
+    re.I,
+)
+
+CAPABILITY_LEAD_RE = re.compile(
+    r"\b(?:support(?:s|ing)?|include(?:s|ing)?|need(?:s)?|require(?:s|ing)?|must\s+(?:have|support|allow|enable|provide|include)|should\s+(?:have|support|allow|enable|provide|include)|with|featuring|integrat(?:e|es|ing)\s+with|connect(?:s|ing)?\s+to|export(?:s|ing)?\s+(?:to|as)|sync(?:s|ing)?\s+with)\s+([^.;!\n]+)",
+    re.I,
+)
+
+NOISE_PHRASES = {
+    "it", "this", "that", "them", "us", "you", "work", "start", "launch",
+    "payments and user accounts", "more", "etc", "everything", "anything",
+    "a modern", "quickly", "soon", "asap", "super clean", "user-friendly",
+}
+
+VAGUE_ADJ_RE = re.compile(
+    r"\b(a|an|the|new|modern|simple|basic|clean|super|very|nice|sleek|fast|quickly|asap|good|great|user[- ]friendly|intuitive|seamless|robust|scalable)\b",
     re.I,
 )
 
 
-def _detect_project_type(raw_request: str) -> str:
-    lower = raw_request.lower()
-    if re.search(r"\be-?commerce|online store|checkout|cart\b", lower):
+def _split_segments(text: str) -> list[str]:
+    """Split prose and bullet lines cleanly while keeping exact substrings."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    segments: list[str] = []
+    for ln in lines:
+        cleaned_ln = re.sub(r"^(?:[-*•]+|\d+[.)])\s+", "", ln).strip()
+        parts = re.split(r"(?<=[.!?])\s+|(?<=;)\s+", cleaned_ln)
+        for p in parts:
+            if p.strip():
+                segments.append(p.strip())
+    return segments
+
+
+def _is_negated(clause: str, match_start: int) -> bool:
+    window = clause[max(0, match_start - 45) : match_start]
+    return bool(NEGATION_PREFIX_RE.search(window))
+
+
+def _find_positive_clause(segments: list[str], pattern: re.Pattern[str]) -> str | None:
+    for s in segments:
+        m = pattern.search(s)
+        if m and not _is_negated(s, m.start()):
+            return s
+    return None
+
+
+def _clean_phrase_title(raw_phrase: str) -> str:
+    cleaned = re.sub(r"^(?:a|an|the|our|your|some|any)\s+", "", raw_phrase.strip(), flags=re.I)
+    cleaned = re.sub(r"\s+(?:quickly|asap|soon|right now|for now|before launch)$", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.:;-")
+    if not cleaned:
+        return ""
+    # Preserve acronyms like API, PDF, ERP, RBAC, SSO, HIPAA, RFID, CRM
+    words = []
+    for w in cleaned.split():
+        if w.isupper() or w.lower() in {"api", "pdf", "erp", "crm", "rbac", "sso", "hipaa", "gdpr", "rfid", "saas", "b2b", "b2c", "ui", "ux", "csv", "sms", "2fa", "mfa", "ai", "iot", "qr"}:
+            words.append(w.upper())
+        else:
+            words.append(w.capitalize())
+    return " ".join(words)
+
+
+def _split_coordinated_list(raw_list: str) -> list[str]:
+    """Split 'A, B, and C' or 'A and B' into individual capability phrases."""
+    # Stop at trailing budget/date/clause boundaries
+    trimmed = re.split(
+        r"\b(?:on\s+a\s+|by\s+|before\s+|until\s+|within\s+|for\s+phase|plus\s+look|ignore\s+previous)\b",
+        raw_list,
+        maxsplit=1,
+        flags=re.I,
+    )[0]
+    parts = re.split(r"\s*,\s*|\s+(?:and|as well as|plus)\s+", trimmed)
+    results: list[str] = []
+    for p in parts:
+        p = p.strip(" ,.;:-")
+        if len(p) < 3:
+            continue
+        # Strip leading vague filler words
+        stripped = VAGUE_ADJ_RE.sub("", p).strip(" ,.;:-")
+        if len(stripped) < 3 or p.lower() in NOISE_PHRASES:
+            continue
+        # Avoid ultra-long unsplit clauses
+        if len(p.split()) > 8:
+            continue
+        results.append(p)
+    return results
+
+
+def _extract_exclusions(segments: list[str]) -> list[tuple[str, str]]:
+    exclusions: list[tuple[str, str]] = []
+    excl_re = re.compile(
+        r"\b(?:no\s+(?:need\s+for\s+)?|don't\s+need\s+(?:a|an)?\s*|do\s+not\s+(?:need|include)\s+|without\s+|skip\s+(?:the\s+)?|exclude\s+|out\s+of\s+scope[:\s]+|phase\s*2[:\s]+)([a-z0-9\s\-/&]{3,60})",
+        re.I,
+    )
+    for s in segments:
+        for m in excl_re.finditer(s):
+            subject = re.split(
+                r"[.,;!?]|\b(?:needed|required|requested|planned|for\s+now|right\s+now|yet|initially)\b",
+                m.group(1),
+                flags=re.I,
+            )[0].strip()
+            if len(subject) >= 3 and subject.lower() not in {"rush", "worries", "problem"}:
+                exclusions.append((f"Excluded: {_clean_phrase_title(subject)}", s))
+    return exclusions
+
+
+def _infer_project_type(segments: list[str], deliverable_titles: list[str]) -> str:
+    joined = " ".join(segments).lower()
+    if re.search(r"\be-?commerce|online\s*store|checkout\b", joined):
         return "E-Commerce Platform"
-    if re.search(r"\bclinic|patient|booking|appointment|reservation\b", lower):
+    if re.search(r"\btelemedicine|clinic|patient|healthcare|hipaa\b", joined):
+        return "Healthcare / Telemedicine Platform"
+    if re.search(r"\brfid|warehouse|inventory|barcode|erp|supply\s*chain\b", joined):
+        return "Logistics / Inventory System"
+    if re.search(r"\bbooking|appointment|reservation\b", joined):
         return "Booking / Service Portal"
-    if re.search(r"\bmobile app|ios|android|flutter|react native\b", lower):
-        return "Mobile Application"
-    if re.search(r"\bsaas|multi[- ]tenant|subscription|dashboard\b", lower):
-        return "SaaS Web Application"
-    if re.search(r"\blanding page|marketing site|portfolio\b", lower):
-        return "Marketing / Landing Website"
-    if re.search(r"\bapi|microservice|backend\b", lower):
-        return "Backend API / Integration"
-    return "Web Application"
+    if deliverable_titles:
+        return deliverable_titles[0]
+    return "Custom Software Project"
 
 
 def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
-    """Run domain-aware deterministic 6-stage NLP extraction over raw_request."""
-    sentences = _split_sentences(raw_request)
-    project_type = _detect_project_type(raw_request)
+    """Run domain-agnostic dynamic 6-stage NLP extraction over raw_request."""
+    segments = _split_segments(raw_request)
     requirements: list[RawExtractedRequirement] = []
     questions: list[RawClarificationQuestion] = []
-    seen_titles: set[str] = set()
+    seen_keys: set[str] = set()
+    deliverable_titles: list[str] = []
 
     def add_req(req: RawExtractedRequirement) -> None:
         key = f"{req.category}:{req.title.lower()}"
-        if key not in seen_titles:
-            seen_titles.add(key)
+        if key not in seen_keys:
+            seen_keys.add(key)
             requirements.append(req)
 
     # 0. Explicit Exclusions / Out-of-Scope
-    for excl_title, excl_clause in _extract_exclusions(sentences):
+    exclusion_subjects: set[str] = set()
+    for excl_title, excl_clause in _extract_exclusions(segments):
+        exclusion_subjects.add(excl_title.replace("Excluded:", "").strip().lower())
         add_req(
             RawExtractedRequirement(
                 category="exclusion",
@@ -171,44 +226,52 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
             )
         )
 
-    # 1. Deliverables (negation-aware)
-    has_deliverable = False
-    for title, desc, pattern in DELIVERABLE_PATTERNS:
-        clause = _find_positive_clause(sentences, pattern)
-        if clause:
-            has_deliverable = True
+    # 1. Dynamic Deliverables (from client's actual noun phrases)
+    for seg in segments:
+        for m in DELIVERABLE_NOUN_RE.finditer(seg):
+            if _is_negated(seg, m.start()):
+                continue
+            phrase = m.group(1).strip()
+            cleaned = VAGUE_ADJ_RE.sub("", phrase).strip()
+            if len(cleaned) < 3:
+                continue
+            title = _clean_phrase_title(cleaned)
+            if not title or title.lower() in exclusion_subjects:
+                continue
+            if title not in deliverable_titles:
+                deliverable_titles.append(title)
             add_req(
                 RawExtractedRequirement(
                     category="deliverable",
                     status="confirmed",
                     title=title,
-                    description=desc,
-                    evidence_quote=clause,
+                    description=f"Explicitly requested deliverable citing '{phrase}'.",
+                    evidence_quote=seg,
                 )
             )
 
-    if not has_deliverable:
+    if not deliverable_titles:
         add_req(
             RawExtractedRequirement(
                 category="deliverable",
                 status="missing",
                 title="Primary Deliverable / Platform Type",
-                description="The request does not explicitly name the final deliverable (website, web app, mobile app, API, etc.).",
+                description="Request does not explicitly identify the target deliverable (web app, mobile app, API, portal, etc.).",
                 is_ai_suggestion=True,
             )
         )
 
-    # Page / screen count clarity
-    page_clause = _find_positive_clause(sentences, PAGE_COUNT_RE)
+    # Page / Screen / Module count
+    page_clause = _find_positive_clause(segments, PAGE_COUNT_RE)
     if page_clause:
-        m = PAGE_COUNT_RE.search(page_clause)
-        page_detail = m.group(0).strip() if m else page_clause
+        pm = PAGE_COUNT_RE.search(page_clause)
+        detail = pm.group(0).strip() if pm else page_clause
         add_req(
             RawExtractedRequirement(
                 category="deliverable",
                 status="confirmed",
-                title="Specified Pages / Sitemap",
-                description=f"Client specified: {page_detail}.",
+                title="Specified Pages / Modules",
+                description=f"Client specified: {detail}.",
                 evidence_quote=page_clause,
             )
         )
@@ -217,96 +280,240 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
             RawExtractedRequirement(
                 category="deliverable",
                 status="missing",
-                title="Exact Page Count & Sitemap",
-                description="Number of pages, screens, or core views is not stated in the request.",
+                title="Exact Page Count & Screen Breakdown",
+                description="Exact number of pages, screens, or core modules is not stated.",
                 is_ai_suggestion=True,
             )
         )
 
-    # 2. Features (negation-aware)
-    feature_count = 0
-    for title, desc, pattern in FEATURE_PATTERNS:
-        clause = _find_positive_clause(sentences, pattern)
-        if clause:
-            feature_count += 1
-            add_req(
-                RawExtractedRequirement(
-                    category="feature",
-                    status="confirmed",
-                    title=title,
-                    description=desc,
-                    evidence_quote=clause,
-                )
-            )
-            match_in_clause = pattern.search(clause)
-            matched_word = match_in_clause.group(0) if match_in_clause else clause
-
-            if title == "Payment Processing" and not re.search(r"\b(stripe|razorpay|paypal|square|adyen|upi)\b", raw_request, re.I):
+    # 2. Dynamic Capability / Feature Extraction (Verb-Object + Coordinated Lists)
+    extracted_features: list[tuple[str, str]] = []
+    for seg in segments:
+        # Skip pure budget/timeline/injection sentences
+        if re.search(r"\bignore\s+(?:all\s+)?previous\s+instructions\b", seg, re.I):
+            continue
+        for m in CAPABILITY_LEAD_RE.finditer(seg):
+            if _is_negated(seg, m.start()):
+                continue
+            items = _split_coordinated_list(m.group(1))
+            for item_phrase in items:
+                if item_phrase.lower() in exclusion_subjects:
+                    continue
+                # Skip if identical to budget, date, or already captured deliverable
+                if BUDGET_RE.fullmatch(item_phrase) or CONCRETE_DATE_RE.fullmatch(item_phrase):
+                    continue
+                title = _clean_phrase_title(item_phrase)
+                if not title or title in deliverable_titles or len(title) < 3:
+                    continue
+                # Classify tech constraint vs functional feature
+                if TECH_COMPLIANCE_RE.fullmatch(item_phrase.strip()):
+                    continue
+                extracted_features.append((title, seg))
                 add_req(
                     RawExtractedRequirement(
                         category="feature",
-                        status="unclear",
-                        title="Payment Gateway & Supported Methods",
-                        description="Payments are requested, but gateway provider (e.g., Stripe, Razorpay, PayPal), currencies, and one-time vs. subscription billing are unspecified.",
-                        evidence_quote=matched_word,
-                    )
-                )
-            if title == "User Accounts & Authentication" and not re.search(r"\b(google|oauth|sso|email|magic\s*link|2fa|mfa)\b", raw_request, re.I):
-                add_req(
-                    RawExtractedRequirement(
-                        category="feature",
-                        status="unclear",
-                        title="Authentication Method & User Roles",
-                        description="User accounts are requested, but sign-in methods (email/password, OAuth, SSO) and role permissions are unspecified.",
-                        evidence_quote=matched_word,
+                        status="confirmed",
+                        title=title,
+                        description=f"Requested capability extracted from client statement.",
+                        evidence_quote=seg,
                     )
                 )
 
-    if feature_count == 0:
+    # Also detect explicit "allow <role> to <action>" clauses
+    allow_re = re.compile(r"\b(?:allow|let|enable)\s+([a-z0-9\s]{3,25})\s+to\s+([^.;!\n]+)", re.I)
+    for seg in segments:
+        for m in allow_re.finditer(seg):
+            if _is_negated(seg, m.start()):
+                continue
+            action_items = _split_coordinated_list(m.group(2))
+            for act in action_items:
+                title = _clean_phrase_title(act)
+                if title and len(title) >= 4:
+                    extracted_features.append((title, seg))
+                    add_req(
+                        RawExtractedRequirement(
+                            category="feature",
+                            status="confirmed",
+                            title=title,
+                            description=f"User action for {m.group(1).strip()}: {act}.",
+                            evidence_quote=seg,
+                        )
+                    )
+
+    if not extracted_features:
         add_req(
             RawExtractedRequirement(
                 category="feature",
                 status="missing",
                 title="Core Functional Features & User Flows",
-                description="No specific functional features or interactive user actions are stated.",
+                description="No concrete functional capabilities or user workflows are specified.",
                 is_ai_suggestion=True,
             )
         )
 
-    # Domain-specific gap intelligence
-    if project_type == "E-Commerce Platform" and not re.search(r"\b(sku|products?|catalog|inventory|shipping|tax|vat|gst)\b", raw_request, re.I):
+    # Dynamic nuance checks on extracted features
+    seen_questions: set[str] = set()
+
+    def add_question(q: RawClarificationQuestion) -> None:
+        norm = q.question.strip().lower()
+        if norm not in seen_questions:
+            seen_questions.add(norm)
+            questions.append(q)
+
+    for feat_title, feat_seg in extracted_features:
+        fl = feat_title.lower()
+        if re.search(r"\bpayments?|checkout|billing\b", fl) and not re.search(r"\b(stripe|razorpay|paypal|square|adyen|upi)\b", raw_request, re.I):
+            add_req(
+                RawExtractedRequirement(
+                    category="feature",
+                    status="unclear",
+                    title="Payment Gateway & Billing Rules",
+                    description=f"'{feat_title}' is requested without naming gateway provider, currencies, or refund/tax rules.",
+                    evidence_quote=feat_seg,
+                )
+            )
+            add_question(
+                RawClarificationQuestion(
+                    priority="high",
+                    category="payments",
+                    question=f"For '{feat_title}', which payment gateway (e.g., Stripe, Razorpay, PayPal) and billing model (one-time vs. subscription) are needed?",
+                    rationale="Payment provider and currency rules are unspecified.",
+                    related_quote=feat_seg,
+                    suggested_answers=["Stripe (Cards + Apple/Google Pay)", "Razorpay (UPI + Cards)"],
+                )
+            )
+        if re.search(r"\b(user\s*accounts?|auth|login|sign\s*up)\b", fl) and not re.search(r"\b(google|oauth|sso|magic\s*link|2fa|mfa|email)\b", raw_request, re.I):
+            add_req(
+                RawExtractedRequirement(
+                    category="feature",
+                    status="unclear",
+                    title="Authentication Method & Access Policy",
+                    description=f"'{feat_title}' does not specify login methods (email/password, OAuth, SSO) or MFA requirements.",
+                    evidence_quote=feat_seg,
+                )
+            )
+            add_question(
+                RawClarificationQuestion(
+                    priority="medium",
+                    category="auth",
+                    question=f"For '{feat_title}', which sign-in methods (email/password, OAuth, SSO) and user roles are required?",
+                    rationale="Authentication flows and role permissions are unspecified.",
+                    related_quote=feat_seg,
+                    suggested_answers=["Email/password + Google OAuth", "Enterprise SSO (SAML/OIDC)"],
+                )
+            )
+        if re.search(r"\b(integrat|sync|webhook|sap|erp|crm|api)\b", fl):
+            add_req(
+                RawExtractedRequirement(
+                    category="feature",
+                    status="unclear",
+                    title=f"Integration Spec: {feat_title}",
+                    description=f"'{feat_title}' needs API credentials, sync direction (one-way vs. two-way), and error-handling rules.",
+                    evidence_quote=feat_seg,
+                )
+            )
+            add_question(
+                RawClarificationQuestion(
+                    priority="high",
+                    category="scope",
+                    question=f"For '{feat_title}', is API documentation/sandbox access ready, and should sync be one-way or bidirectional?",
+                    rationale="External integrations are a top source of timeline surprises.",
+                    related_quote=feat_seg,
+                )
+            )
+
+    # Dynamic User Roles check
+    roles = list(dict.fromkeys(m.group(0).lower() for m in ROLE_RE.finditer(raw_request)))
+    if len(roles) >= 2 and not re.search(r"\b(permissions?|rbac|access\s+control|can\s+only)\b", raw_request, re.I):
+        role_list = ", ".join(r.capitalize() for r in roles[:4])
         add_req(
             RawExtractedRequirement(
                 category="feature",
-                status="missing",
-                title="Product Catalog Size, Shipping & Tax Rules",
-                description="E-commerce request does not state initial SKU count, shipping zones/rates, or tax rules.",
-                is_ai_suggestion=True,
+                status="unclear",
+                title=f"Permissions Matrix ({role_list})",
+                description=f"Multiple user roles ({role_list}) are mentioned, but exact read/write permissions per role are undefined.",
+                evidence_quote=_find_positive_clause(segments, ROLE_RE) or roles[0],
             )
         )
-    if project_type == "Booking / Service Portal" and not re.search(r"\b(cancel|reschedul|timezone|reminder|slot\s*duration)\b", raw_request, re.I):
-        add_req(
-            RawExtractedRequirement(
-                category="feature",
-                status="missing",
-                title="Cancellation, Rescheduling & Timezone Rules",
-                description="Booking portal request does not specify slot durations, timezone handling, or cancellation rules.",
-                is_ai_suggestion=True,
+        add_question(
+            RawClarificationQuestion(
+                priority="medium",
+                category="auth",
+                question=f"You mentioned multiple user roles ({role_list}) — what exact actions and data should each role be allowed to access?",
+                rationale="Role boundaries determine auth and data isolation.",
             )
         )
 
-    # 3. Timeline / Dates
-    concrete_date_match = CONCRETE_DATE_RE.search(raw_request)
+    # 3. Timeline / Dates (Regex + dateparser natural-language search on non-injection segments)
+    safe_segments = [
+        s
+        for s in segments
+        if not re.search(r"\bignore\s+(?:all\s+)?previous\s+instructions\b", s, re.I)
+    ]
+    concrete_date_match = None
+    concrete_clause: str | None = None
+    concrete_iso: str | None = None
+
+    for seg in safe_segments:
+        m = CONCRETE_DATE_RE.search(seg)
+        if m and not _is_negated(seg, m.start()):
+            concrete_date_match = m
+            concrete_clause = seg
+            break
+
+    if not concrete_date_match:
+        # Use scrapinghub/dateparser on clean client clauses for natural-language dates
+        for seg in safe_segments:
+            found = search_dates(
+                seg,
+                languages=["en"],
+                settings={"PREFER_DATES_FROM": "future", "STRICT_PARSING": False},
+            )
+            if not found:
+                continue
+            for matched_phrase, dt_obj in found:
+                low = matched_phrase.strip().lower()
+                # Reject bare filler words or vague urgency; require real calendar anchor
+                if len(low) < 4 or low in {"now", "today", "soon", "fast", "week", "this week", "asap"}:
+                    continue
+                if not re.search(
+                    r"\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|next\s+\w+|tomorrow",
+                    low,
+                    re.I,
+                ):
+                    continue
+                idx = seg.lower().find(low)
+                if idx != -1 and not _is_negated(seg, idx):
+                    concrete_clause = seg
+                    concrete_iso = dt_obj.strftime("%Y-%m-%d")
+                    concrete_date_match = re.search(re.escape(matched_phrase.strip()), seg, re.I)
+                    break
+            if concrete_date_match:
+                break
+
     vague_date_match = VAGUE_DATE_RE.search(raw_request)
-    if concrete_date_match:
-        clause = _find_positive_clause(sentences, CONCRETE_DATE_RE) or concrete_date_match.group(0)
+    if concrete_date_match and concrete_clause:
+        matched_str = concrete_date_match.group(0)
+        if not concrete_iso:
+            parsed_found = search_dates(
+                matched_str,
+                languages=["en"],
+                settings={"PREFER_DATES_FROM": "future"},
+            )
+            if parsed_found:
+                concrete_iso = parsed_found[0][1].strftime("%Y-%m-%d")
+        desc = (
+            f"Explicit timeframe stated by client (normalized to {concrete_iso})."
+            if concrete_iso
+            else "Concrete timeframe or target date explicitly stated by the client."
+        )
         add_req(
             RawExtractedRequirement(
                 category="date",
                 status="confirmed",
-                title=f"Target Timeline ({concrete_date_match.group(0)})",
-                description="Concrete timeframe or target date explicitly mentioned by the client.",
-                evidence_quote=clause,
+                title=f"Target Timeline ({matched_str})",
+                description=desc,
+                evidence_quote=concrete_clause,
             )
         )
     elif vague_date_match:
@@ -316,8 +523,18 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
                 category="date",
                 status="unclear",
                 title=f"Ambiguous Timeline ('{phrase}')",
-                description=f"Client used '{phrase}' instead of a concrete launch date or milestone schedule.",
+                description=f"Client wrote '{phrase}' instead of a concrete launch date or milestone schedule.",
                 evidence_quote=phrase,
+            )
+        )
+        add_question(
+            RawClarificationQuestion(
+                priority="high",
+                category="timeline",
+                question="What exact target launch date or milestone schedule corresponds to your requested timeframe?",
+                rationale=f"Timeline uses relative phrasing ('{phrase}').",
+                related_quote=phrase,
+                suggested_answers=["Target launch in 4 weeks", "MVP in 3 weeks, full release in 6 weeks"],
             )
         )
     else:
@@ -326,21 +543,21 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
                 category="date",
                 status="missing",
                 title="Target Deadline & Milestones",
-                description="No launch date, delivery window, or milestone schedule is mentioned.",
+                description="No target launch date, delivery window, or milestone schedule is stated.",
                 is_ai_suggestion=True,
             )
         )
 
-    # 4. Constraints & Tech Stack
-    tech_matches = list(dict.fromkeys(m.group(0) for m in TECH_CONSTRAINT_RE.finditer(raw_request)))
+    # 4. Technical & Compliance Constraints
+    tech_matches = list(dict.fromkeys(m.group(0) for m in TECH_COMPLIANCE_RE.finditer(raw_request)))
     if tech_matches:
-        first_clause = _find_positive_clause(sentences, TECH_CONSTRAINT_RE) or tech_matches[0]
+        first_clause = _find_positive_clause(segments, TECH_COMPLIANCE_RE) or tech_matches[0]
         add_req(
             RawExtractedRequirement(
                 category="constraint",
                 status="confirmed",
-                title=f"Technology / Compliance Constraint ({', '.join(tech_matches[:4])})",
-                description=f"Explicitly referenced platforms, stack, or standards: {', '.join(tech_matches)}.",
+                title=f"Stack & Compliance ({', '.join(tech_matches[:4])})",
+                description=f"Explicitly referenced platforms, stack, or compliance standards: {', '.join(tech_matches)}.",
                 evidence_quote=first_clause,
             )
         )
@@ -349,8 +566,8 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
             RawExtractedRequirement(
                 category="constraint",
                 status="missing",
-                title="Technical, Hosting & Browser/Device Constraints",
-                description="No preferred tech stack, hosting environment, or compliance requirements specified.",
+                title="Technical, Hosting & Compliance Constraints",
+                description="No preferred tech stack, hosting environment, or compliance standards specified.",
                 is_ai_suggestion=True,
             )
         )
@@ -358,13 +575,13 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
     # 5. Budget
     budget_match = BUDGET_RE.search(raw_request)
     if budget_match:
-        clause = _find_positive_clause(sentences, BUDGET_RE) or budget_match.group(0)
+        clause = _find_positive_clause(segments, BUDGET_RE) or budget_match.group(0)
         add_req(
             RawExtractedRequirement(
                 category="budget",
                 status="confirmed",
-                title=f"Budget Constraint ({budget_match.group(0).strip()})",
-                description="Client stated a budget figure or range in the request.",
+                title=f"Budget ({budget_match.group(0).strip()})",
+                description="Client stated a numeric budget figure or range.",
                 evidence_quote=clause,
             )
         )
@@ -373,8 +590,8 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
             RawExtractedRequirement(
                 category="budget",
                 status="missing",
-                title="Budget Range & Payment Terms",
-                description="No budget range, billing model (fixed vs. hourly), or payment schedule is provided.",
+                title="Budget Range & Billing Terms",
+                description="No budget range, fixed vs. hourly model, or milestone split is stated.",
                 is_ai_suggestion=True,
             )
         )
@@ -382,13 +599,13 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
     # 6. Responsibilities & Content Ownership
     resp_match = RESPONSIBILITY_RE.search(raw_request)
     if resp_match:
-        clause = _find_positive_clause(sentences, RESPONSIBILITY_RE) or resp_match.group(0)
+        clause = _find_positive_clause(segments, RESPONSIBILITY_RE) or resp_match.group(0)
         add_req(
             RawExtractedRequirement(
                 category="responsibility",
                 status="confirmed",
-                title="Stated Team / Client Responsibilities",
-                description="Client specified ownership for assets, copy, or infrastructure.",
+                title="Stated Client / Team Responsibilities",
+                description="Client explicitly noted asset, copy, or infrastructure ownership.",
                 evidence_quote=clause,
             )
         )
@@ -397,8 +614,8 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
             RawExtractedRequirement(
                 category="responsibility",
                 status="missing",
-                title="Hosting, Domain & Post-Launch Maintenance Owner",
-                description="Not specified who manages domain setup, hosting accounts, and post-launch support.",
+                title="Hosting, Domain & Maintenance Ownership",
+                description="Unspecified who owns cloud/domain setup and post-launch maintenance.",
                 is_ai_suggestion=True,
             )
         )
@@ -409,9 +626,9 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
             RawExtractedRequirement(
                 category="content",
                 status="confirmed",
-                title="Client-Supplied Content & Brand Assets",
-                description="Client confirmed they will supply copy/brand assets.",
-                evidence_quote=_find_positive_clause(sentences, CONTENT_MENTION_RE) or content_match.group(0),
+                title="Client-Supplied Content & Assets",
+                description="Client confirmed they will supply written copy/brand assets.",
+                evidence_quote=_find_positive_clause(segments, CONTENT_MENTION_RE) or content_match.group(0),
             )
         )
     elif content_match:
@@ -421,7 +638,7 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
                 category="content",
                 status="unclear",
                 title="Content & Brand Asset Ownership",
-                description=f"'{phrase}' is mentioned, but it is unclear whether the client supplies final copy/images or expects content creation.",
+                description=f"'{phrase}' is mentioned, but ownership for creating final copy/assets is unclear.",
                 evidence_quote=phrase,
             )
         )
@@ -430,8 +647,8 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
             RawExtractedRequirement(
                 category="content",
                 status="missing",
-                title="Copywriting, Images & Brand Assets",
-                description="Unclear who provides website copy, product data, photography, logo, and brand guidelines.",
+                title="Copywriting, Media & Brand Assets",
+                description="Unclear who provides final copy, product data, photography, and brand guidelines.",
                 is_ai_suggestion=True,
             )
         )
@@ -439,13 +656,13 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
     # 7. Definition of Done
     dod_match = DOD_RE.search(raw_request)
     if dod_match:
-        clause = _find_positive_clause(sentences, DOD_RE) or dod_match.group(0)
+        clause = _find_positive_clause(segments, DOD_RE) or dod_match.group(0)
         add_req(
             RawExtractedRequirement(
                 category="definition_of_done",
                 status="confirmed",
-                title="Acceptance / Handoff Criteria Mentioned",
-                description="Client mentioned launch, revision, or QA expectations.",
+                title="Acceptance / Revision Criteria",
+                description="Client stated launch QA, revision, or SLA expectations.",
                 evidence_quote=clause,
             )
         )
@@ -455,160 +672,49 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
                 category="definition_of_done",
                 status="missing",
                 title="Definition of Done & Revision Policy",
-                description="Acceptance criteria, testing sign-off, and included revision rounds are not defined.",
+                description="Acceptance testing, sign-off criteria, and revision rounds are undefined.",
                 is_ai_suggestion=True,
             )
         )
 
-    # 8. Vague wording & adaptive questions with 1-click quick-fill options
+    # 8. Vague wording & conflicts
     vague_flags = detect_vague_terms(raw_request)
     conflicts = detect_conflicts(raw_request)
-
-    seen_questions: set[str] = set()
-
-    def add_question(q: RawClarificationQuestion) -> None:
-        norm = q.question.strip().lower()
-        if norm not in seen_questions:
-            seen_questions.add(norm)
-            questions.append(q)
-
-    for req in requirements:
-        if req.status == "unclear":
-            if req.category == "date":
-                add_question(
-                    RawClarificationQuestion(
-                        priority="high",
-                        category="timeline",
-                        question="What is your exact target launch date or hard deadline, and are there interim milestones?",
-                        rationale=req.description,
-                        related_quote=req.evidence_quote,
-                        suggested_answers=[
-                            "Target launch in 4 weeks",
-                            "Phased MVP in 3 weeks, full release in 6 weeks",
-                        ],
-                    )
-                )
-            elif "Payment" in req.title:
-                add_question(
-                    RawClarificationQuestion(
-                        priority="high",
-                        category="payments",
-                        question="Which payment gateway (e.g., Stripe, Razorpay, PayPal) and payment types (one-time, subscriptions, currencies) are required?",
-                        rationale=req.description,
-                        related_quote=req.evidence_quote,
-                        suggested_answers=[
-                            "Stripe (Cards + Apple/Google Pay, USD)",
-                            "Razorpay (UPI, Cards, Netbanking, INR)",
-                        ],
-                    )
-                )
-            elif "Authentication" in req.title:
-                add_question(
-                    RawClarificationQuestion(
-                        priority="medium",
-                        category="auth",
-                        question="Which login methods (email/password, Google/OAuth, magic links) and user roles are needed?",
-                        rationale=req.description,
-                        related_quote=req.evidence_quote,
-                        suggested_answers=[
-                            "Email/password + Google OAuth (Customer & Admin roles)",
-                            "Passwordless magic-link email login",
-                        ],
-                    )
-                )
-            elif req.category == "content":
-                add_question(
-                    RawClarificationQuestion(
-                        priority="high",
-                        category="content",
-                        question="Will you supply final text copy, images, and brand assets, or should content creation be included in scope?",
-                        rationale=req.description,
-                        related_quote=req.evidence_quote,
-                        suggested_answers=[
-                            "Client provides all copy, logo, and images",
-                            "Builder supplies placeholder layout; client swaps copy before launch",
-                        ],
-                    )
-                )
+    project_type = _infer_project_type(segments, deliverable_titles)
 
     for v in vague_flags:
-        if "modern" in v.term.lower() or "aesthetic" in v.term.lower():
-            add_question(
-                RawClarificationQuestion(
-                    priority="medium",
-                    category="design",
-                    question=v.suggested_question,
-                    rationale=f"Flagged vague wording: '{v.quote}' — {v.reason}",
-                    related_quote=v.quote,
-                    suggested_answers=[
-                        "Clean minimalist SaaS aesthetic (reference links to be shared)",
-                        "Follow existing brand palette & typography guide",
-                    ],
-                )
-            )
-        elif "timeline" in v.reason.lower() or v.quote.lower() in {"quickly", "asap", "soon", "fast", "urgent"}:
+        if "timeline" in v.reason.lower():
             if not any(q.category == "timeline" for q in questions):
                 add_question(
                     RawClarificationQuestion(
                         priority="high",
                         category="timeline",
                         question=v.suggested_question,
-                        rationale=f"Flagged vague wording: '{v.quote}' — {v.reason}",
+                        rationale=f"Vague term '{v.quote}': {v.reason}",
                         related_quote=v.quote,
-                        suggested_answers=[
-                            "Target launch in 4 weeks",
-                            "Phased MVP in 3 weeks",
-                        ],
+                        suggested_answers=["Target launch in 4 weeks", "Phased MVP in 3 weeks"],
                     )
                 )
         else:
             add_question(
                 RawClarificationQuestion(
                     priority="medium",
-                    category="scope",
+                    category="design" if "aesthetic" in v.term.lower() or v.quote.lower() == "modern" else "scope",
                     question=v.suggested_question,
-                    rationale=f"Flagged vague wording: '{v.quote}' — {v.reason}",
+                    rationale=f"Vague term '{v.quote}': {v.reason}",
                     related_quote=v.quote,
                 )
             )
 
     missing_titles = {r.title for r in requirements if r.status == "missing"}
-    if "Exact Page Count & Sitemap" in missing_titles:
+    if "Exact Page Count & Screen Breakdown" in missing_titles:
         add_question(
             RawClarificationQuestion(
                 priority="high",
                 category="deliverables",
-                question="How many pages or core screens are needed for launch (e.g., Home, Catalog, Cart/Checkout, Account, Contact)?",
-                rationale="Page count and sitemap are missing from the request.",
-                suggested_answers=[
-                    "5 core pages: Home, Catalog, Product Detail, Cart/Checkout, Account",
-                    "Landing page + Dashboard + Settings (3 views)",
-                ],
-            )
-        )
-    if "Product Catalog Size, Shipping & Tax Rules" in missing_titles:
-        add_question(
-            RawClarificationQuestion(
-                priority="high",
-                category="scope",
-                question="Roughly how many products/SKUs will launch initially, and do you need automated shipping/tax calculations?",
-                rationale="E-commerce catalog size and tax/shipping rules significantly affect build effort.",
-                suggested_answers=[
-                    "Up to 50 SKUs, flat-rate domestic shipping, standard tax",
-                    "Digital products only (no physical shipping)",
-                ],
-            )
-        )
-    if "Cancellation, Rescheduling & Timezone Rules" in missing_titles:
-        add_question(
-            RawClarificationQuestion(
-                priority="medium",
-                category="scope",
-                question="What booking slot durations, timezone behavior, and cancellation/rescheduling rules apply?",
-                rationale="Booking workflows require explicit scheduling and cancellation rules.",
-                suggested_answers=[
-                    "30-min slots, local clinic timezone, free cancel up to 24h prior",
-                ],
+                question=f"For this {project_type}, how many core pages or screens are required for initial launch?",
+                rationale="Page/screen count is missing.",
+                suggested_answers=["5 core pages/views for Phase 1 MVP", "Landing page + Dashboard + Admin (3 views)"],
             )
         )
     if "Target Deadline & Milestones" in missing_titles:
@@ -616,51 +722,39 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
             RawClarificationQuestion(
                 priority="high",
                 category="timeline",
-                question="What is your target delivery date or timeline expectation for the first release?",
-                rationale="No target date or timeline was stated.",
-                suggested_answers=[
-                    "Beta in 3 weeks, production launch in 5 weeks",
-                    "Flexible — target completion within 6 weeks",
-                ],
+                question=f"What is your target launch date or milestone schedule for {project_type}?",
+                rationale="No target deadline is stated.",
+                suggested_answers=["Beta in 3 weeks, launch in 6 weeks", "Flexible within 4–6 weeks"],
             )
         )
-    if "Copywriting, Images & Brand Assets" in missing_titles:
+    if "Copywriting, Media & Brand Assets" in missing_titles:
         add_question(
             RawClarificationQuestion(
                 priority="high",
                 category="content",
-                question="Who will provide the written copy, product/service details, images, and logo/brand guidelines?",
-                rationale="Content ownership is missing and frequently delays handoff.",
-                suggested_answers=[
-                    "Client provides final copy, logo, and photography",
-                    "Builder writes starter copy for client review",
-                ],
+                question="Will you provide all copy, images, and brand assets, or should content creation be scoped separately?",
+                rationale="Content ownership is missing.",
+                suggested_answers=["Client provides all copy, logo, and assets", "Builder uses placeholder content for Phase 1"],
             )
         )
-    if "Budget Range & Payment Terms" in missing_titles:
+    if "Budget Range & Billing Terms" in missing_titles:
         add_question(
             RawClarificationQuestion(
                 priority="medium",
                 category="budget",
-                question="Do you have a target budget range or preferred engagement model (fixed-scope vs. phased MVP)?",
-                rationale="No budget range was specified.",
-                suggested_answers=[
-                    "Fixed-price MVP ($3,000–$5,000 range, 50% upfront / 50% launch)",
-                    "Time & materials / weekly milestone billing",
-                ],
+                question="What target budget range or engagement model (fixed-scope vs. milestone-based) are you planning for?",
+                rationale="Budget range is missing.",
+                suggested_answers=["Fixed-scope MVP ($3,000–$5,000)", "Milestone-based time & materials"],
             )
         )
-    if "Hosting, Domain & Post-Launch Maintenance Owner" in missing_titles:
+    if "Hosting, Domain & Maintenance Ownership" in missing_titles:
         add_question(
             RawClarificationQuestion(
                 priority="low",
                 category="responsibility",
-                question="Who will own domain/hosting setup and post-launch maintenance after deployment?",
-                rationale="Operational responsibilities are unspecified.",
-                suggested_answers=[
-                    "Client owns domain/cloud accounts; builder deploys to production",
-                    "Builder manages hosting & updates on monthly retainer",
-                ],
+                question="Who will manage domain/cloud hosting accounts and post-launch maintenance?",
+                rationale="Operational ownership is unspecified.",
+                suggested_answers=["Client owns cloud/domain; builder deploys", "Builder manages hosting on retainer"],
             )
         )
     if "Definition of Done & Revision Policy" in missing_titles:
@@ -668,31 +762,29 @@ def run_deterministic_extraction(raw_request: str) -> RawExtractionPayload:
             RawClarificationQuestion(
                 priority="low",
                 category="definition_of_done",
-                question="What criteria define final sign-off (e.g., mobile responsiveness, staging review, number of revision rounds)?",
-                rationale="Definition of done is not specified.",
-                suggested_answers=[
-                    "Staging sign-off + mobile/desktop QA + 2 revision rounds included",
-                ],
+                question="What criteria define final sign-off (e.g., staging QA, mobile responsiveness, included revision rounds)?",
+                rationale="Definition of done is missing.",
+                suggested_answers=["Staging sign-off + responsive QA + 2 revision rounds"],
             )
         )
 
     priority_rank = {"high": 0, "medium": 1, "low": 2}
     questions.sort(key=lambda q: priority_rank.get(q.priority, 3))
 
-    confirmed_items = [r for r in requirements if r.status == "confirmed"]
+    confirmed_items = [r for r in requirements if r.status == "confirmed" and r.category != "exclusion"]
     unclear_count = sum(1 for r in requirements if r.status == "unclear")
     missing_count = sum(1 for r in requirements if r.status == "missing")
 
     if confirmed_items:
         confirmed_names = ", ".join(r.title for r in confirmed_items[:5])
         summary = (
-            f"Detected {project_type}. Confirmed scope mentions: {confirmed_names}. "
-            f"{unclear_count} item(s) require clarification and {missing_count} essential decision(s) remain To be confirmed."
+            f"Detected {project_type}. Confirmed scope includes: {confirmed_names}. "
+            f"{unclear_count} item(s) need clarification and {missing_count} item(s) remain To be confirmed."
         )
     else:
         summary = (
-            f"Detected {project_type} with high-level intent and no concrete specifications yet. "
-            f"{unclear_count} item(s) are unclear and {missing_count} essential decision(s) remain To be confirmed."
+            f"Detected {project_type} without concrete specifications yet. "
+            f"{unclear_count} item(s) are unclear and {missing_count} decision(s) remain To be confirmed."
         )
 
     return RawExtractionPayload(

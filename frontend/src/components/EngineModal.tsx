@@ -74,31 +74,35 @@ export function EngineModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-4 backdrop-blur-xs">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <Cpu className="h-4 w-4 text-zinc-950" />
-            <h2 className="text-sm font-semibold text-zinc-950">AI Model Settings</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/65 p-4 backdrop-blur-sm">
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-[0_24px_60px_-15px_rgba(0,0,0,0.35)]">
+        <div className="flex items-center justify-between border-b border-zinc-200/80 bg-zinc-50/50 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-950 text-white">
+              <Cpu className="h-4 w-4" />
+            </div>
+            <h2 className="text-sm font-semibold tracking-tight text-zinc-950">
+              AI Model Settings
+            </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-950"
+            className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-200/70 hover:text-zinc-950"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="space-y-4 p-5">
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             {modes.map((m) => (
               <label
                 key={m.id}
-                className={`flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                className={`flex cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium transition ${
                   providerMode === m.id
-                    ? "border-zinc-950 bg-zinc-950 text-white"
-                    : "border-zinc-200 text-zinc-800 hover:bg-zinc-50"
+                    ? "border-zinc-950 bg-zinc-950 text-white shadow-xs"
+                    : "border-zinc-200 text-zinc-800 hover:border-zinc-400 hover:bg-zinc-50"
                 }`}
               >
                 <input
@@ -114,7 +118,7 @@ export function EngineModal({
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5">
               <div className="flex items-center justify-between text-xs font-semibold text-zinc-800">
                 <span>Ollama</span>
                 {engineStatus?.ollama_reachable ? (
@@ -127,7 +131,7 @@ export function EngineModal({
                 <select
                   value={ollamaModelOverride || engineStatus.selected_ollama_model}
                   onChange={(e) => onChangeOllamaModel(e.target.value)}
-                  className="mt-2 w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs outline-none focus:border-zinc-950"
+                  className="mt-2.5 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-zinc-950"
                 >
                   {engineStatus.ollama_models.map((m) => (
                     <option key={m} value={m}>
@@ -136,7 +140,7 @@ export function EngineModal({
                   ))}
                 </select>
               ) : (
-                <p className="mt-1.5 text-[11px] text-zinc-500">
+                <p className="mt-2 text-[11px] text-zinc-500">
                   Run <code className="rounded bg-zinc-200 px-1">ollama pull qwen2.5:3b</code>
                 </p>
               )}
@@ -144,13 +148,13 @@ export function EngineModal({
                 type="button"
                 disabled={testing}
                 onClick={() => handleTestConnection("ollama")}
-                className="mt-2 rounded-md border border-zinc-300 bg-white px-2 py-1 text-[11px] font-medium text-zinc-800 hover:border-zinc-950"
+                className="mt-2.5 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-800 transition hover:border-zinc-950"
               >
                 Test Ollama
               </button>
             </div>
 
-            <div className="space-y-1.5 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+            <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5">
               <div className="text-xs font-semibold text-zinc-800">
                 Cloud API (Groq / OpenRouter)
               </div>
@@ -159,27 +163,27 @@ export function EngineModal({
                 value={openaiCompatBaseUrl}
                 onChange={(e) => onChangeOpenaiCompatBaseUrl(e.target.value)}
                 placeholder="Base URL"
-                className="w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-[11px] outline-none focus:border-zinc-950"
+                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] outline-none focus:border-zinc-950"
               />
               <input
                 type="password"
                 value={openaiCompatApiKey}
                 onChange={(e) => onChangeOpenaiCompatApiKey(e.target.value)}
                 placeholder="API Key"
-                className="w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-[11px] outline-none focus:border-zinc-950"
+                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] outline-none focus:border-zinc-950"
               />
               <input
                 type="text"
                 value={openaiCompatModel}
                 onChange={(e) => onChangeOpenaiCompatModel(e.target.value)}
                 placeholder="Model name"
-                className="w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-[11px] outline-none focus:border-zinc-950"
+                className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] outline-none focus:border-zinc-950"
               />
               <button
                 type="button"
                 disabled={testing}
                 onClick={() => handleTestConnection("openai_compat")}
-                className="rounded-md border border-zinc-300 bg-white px-2 py-1 text-[11px] font-medium text-zinc-800 hover:border-zinc-950"
+                className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-800 transition hover:border-zinc-950"
               >
                 Test API
               </button>
@@ -194,7 +198,7 @@ export function EngineModal({
 
           {testResult && (
             <div
-              className={`rounded-lg border px-3 py-2 text-xs ${
+              className={`rounded-xl border px-3.5 py-2.5 text-xs ${
                 testResult.ok
                   ? "border-zinc-950 bg-zinc-950 text-white"
                   : "border-zinc-300 bg-zinc-100 text-zinc-900"
@@ -205,11 +209,11 @@ export function EngineModal({
           )}
         </div>
 
-        <div className="flex justify-end border-t border-zinc-200 px-5 py-3">
+        <div className="flex justify-end border-t border-zinc-200/80 bg-zinc-50/40 px-5 py-3">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-zinc-950 px-4 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+            className="rounded-lg bg-zinc-950 px-4 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-zinc-800"
           >
             Done
           </button>

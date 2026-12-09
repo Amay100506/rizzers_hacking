@@ -6,6 +6,7 @@ import { Navbar } from "@/components/Navbar";
 import { ReadinessBanner } from "@/components/ReadinessBanner";
 import { RequestPane } from "@/components/RequestPane";
 import { ReviewTabs, type ReviewTabId } from "@/components/ReviewTabs";
+import { Sidebar } from "@/components/Sidebar";
 import { api } from "@/lib/api";
 import type {
   BriefSectionData,
@@ -48,7 +49,10 @@ export default function HomePage() {
   const [approving, setApproving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ReviewTabId>("review");
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const reviewPaneRef = useRef<HTMLDivElement | null>(null);
+  const requestPaneRef = useRef<HTMLDivElement | null>(null);
 
   const activeVersion: BriefVersion | null =
     activeProject?.versions.find((v) => v.id === activeVersionId) ||
@@ -113,7 +117,9 @@ export default function HomePage() {
     setErrorMsg(null);
     try {
       await api.deleteProject(projectId);
-      handleNewProject();
+      if (activeProject?.id === projectId) {
+        handleNewProject();
+      }
       await refreshProjects();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Delete failed.");
@@ -207,138 +213,196 @@ export default function HomePage() {
     }
   };
 
+  const handleToggleSidebar = () => {
+    if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+      setDesktopSidebarOpen((prev) => !prev);
+    } else {
+      setMobileSidebarOpen((prev) => !prev);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-[#fafafa] text-zinc-950">
-      <Navbar
+    <div className="flex min-h-screen flex-col text-zinc-950 lg:flex-row">
+      <Sidebar
         projects={projects}
         activeProjectId={activeProject?.id || null}
         activeVersion={activeVersion}
         engineStatus={engineStatus}
         providerMode={providerMode}
+        desktopOpen={desktopSidebarOpen}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
         onSelectProject={(id) => loadProject(id)}
         onDeleteProject={handleDeleteProject}
         onNewProject={handleNewProject}
         onOpenEngineModal={() => setEngineModalOpen(true)}
-        onApproveVersion={handleApproveVersion}
-        approving={approving}
       />
 
-      <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6">
-        {errorMsg && (
-          <div className="no-print mb-4 rounded-xl border border-zinc-900 bg-zinc-950 px-4 py-2.5 text-xs font-medium text-white">
-            {errorMsg}
-          </div>
-        )}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Navbar
+          projectTitle={projectTitle}
+          activeVersion={activeVersion}
+          allVersions={activeProject?.versions || []}
+          activeTab={activeTab}
+          sidebarOpen={desktopSidebarOpen}
+          engineStatus={engineStatus}
+          providerMode={providerMode}
+          onToggleSidebar={handleToggleSidebar}
+          onGoHome={handleNewProject}
+          onSelectVersion={handleSelectVersion}
+          onJumpToTab={(tab) => {
+            setActiveTab(tab);
+            reviewPaneRef.current?.scrollIntoView({
+              behavior: "smooth",
+              block: "nearest",
+            });
+          }}
+          onOpenEngineModal={() => setEngineModalOpen(true)}
+          onApproveVersion={handleApproveVersion}
+          approving={approving}
+        />
 
-        {activeVersion && (
-          <ReadinessBanner
-            projectType={activeVersion.pipeline_trace.project_type || "Web Application"}
-            readiness={activeVersion.pipeline_trace.readiness || null}
-            advisoryEstimate={activeVersion.pipeline_trace.advisory_estimate || null}
-            onJumpToQuestions={() => {
-              setActiveTab("questions");
-              reviewPaneRef.current?.scrollIntoView({
-                behavior: "smooth",
-                block: "nearest",
-              });
-            }}
-          />
-        )}
+        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-7">
+          {errorMsg && (
+            <div className="no-print mb-5 flex items-center justify-between rounded-xl border border-zinc-900 bg-zinc-950 px-4 py-3 text-xs font-medium text-white shadow-lg">
+              <span>{errorMsg}</span>
+              <button
+                type="button"
+                onClick={() => setErrorMsg(null)}
+                className="ml-3 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-          <div className="lg:col-span-5">
-            <RequestPane
-              rawRequest={rawRequest}
-              onChangeRawRequest={(val) => {
-                setRawRequest(val);
-                setHighlightedSpan(null);
-              }}
-              projectTitle={projectTitle}
-              onChangeProjectTitle={setProjectTitle}
-              clientName={clientName}
-              onChangeClientName={setClientName}
-              samples={samples}
-              activeVersion={activeVersion}
-              activeProjectId={activeProject?.id || null}
-              highlightedSpan={highlightedSpan}
-              analyzing={analyzing}
-              onAnalyze={() => handleAnalyze()}
-              onLoadSample={handleLoadSample}
-            />
-          </div>
-
-          <div ref={reviewPaneRef} className="lg:col-span-7">
-            <ReviewTabs
+          {activeVersion && (
+            <ReadinessBanner
               version={activeVersion}
-              allVersions={activeProject?.versions || []}
-              activeTab={activeTab}
-              onChangeTab={setActiveTab}
-              onRunQuickDemo={handleRunQuickDemo}
-              onSelectVersion={handleSelectVersion}
-              onHighlightEvidence={(start, end, label) =>
-                setHighlightedSpan({ start, end, label })
+              projectType={
+                activeVersion.pipeline_trace.project_type || "Custom Software"
               }
-              onCreateRequirement={async (payload) => {
-                if (!activeVersion) return;
-                const updated = await api.createRequirement(
-                  activeVersion.id,
-                  payload
-                );
-                await syncUpdatedVersion(updated);
-              }}
-              onUpdateRequirement={async (reqId, payload) => {
-                if (!activeVersion) return;
-                const updated = await api.updateRequirement(
-                  activeVersion.id,
-                  reqId,
-                  payload
-                );
-                await syncUpdatedVersion(updated);
-              }}
-              onDeleteRequirement={async (reqId) => {
-                if (!activeVersion) return;
-                const updated = await api.deleteRequirement(
-                  activeVersion.id,
-                  reqId
-                );
-                await syncUpdatedVersion(updated);
-              }}
-              onAnswerQuestion={async (questionId, answer) => {
-                if (!activeVersion) return;
-                const updated = await api.answerQuestion(
-                  activeVersion.id,
-                  questionId,
-                  {
-                    client_answer: answer,
-                    mark_resolved: true,
-                    apply_to_brief: true,
-                  }
-                );
-                await syncUpdatedVersion(updated);
-              }}
-              onApplyClientReply={async (replyText) => {
-                if (!activeVersion) return;
-                const updated = await api.applyClientReply(
-                  activeVersion.id,
-                  replyText
-                );
-                await syncUpdatedVersion(updated);
-              }}
-              onSaveBrief={async (
-                briefData: BriefSectionData,
-                checklist: ChecklistItem[]
-              ) => {
-                if (!activeVersion) return;
-                const updated = await api.updateBrief(activeVersion.id, {
-                  brief_data: briefData,
-                  checklist,
+              readiness={activeVersion.pipeline_trace.readiness || null}
+              advisoryEstimate={
+                activeVersion.pipeline_trace.advisory_estimate || null
+              }
+              onJumpToQuestions={() => {
+                setActiveTab("questions");
+                reviewPaneRef.current?.scrollIntoView({
+                  behavior: "smooth",
+                  block: "nearest",
                 });
-                await syncUpdatedVersion(updated);
+              }}
+              onSelectDimension={(status) => {
+                setActiveTab(status === "confirmed" ? "review" : "questions");
+                reviewPaneRef.current?.scrollIntoView({
+                  behavior: "smooth",
+                  block: "nearest",
+                });
               }}
             />
+          )}
+
+          <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
+            <div ref={requestPaneRef} className="xl:col-span-5">
+              <RequestPane
+                rawRequest={rawRequest}
+                onChangeRawRequest={(val) => {
+                  setRawRequest(val);
+                  setHighlightedSpan(null);
+                }}
+                projectTitle={projectTitle}
+                onChangeProjectTitle={setProjectTitle}
+                clientName={clientName}
+                onChangeClientName={setClientName}
+                samples={samples}
+                activeVersion={activeVersion}
+                activeProjectId={activeProject?.id || null}
+                highlightedSpan={highlightedSpan}
+                analyzing={analyzing}
+                onAnalyze={() => handleAnalyze()}
+                onLoadSample={handleLoadSample}
+                onError={(msg) => setErrorMsg(msg)}
+              />
+            </div>
+
+            <div ref={reviewPaneRef} className="xl:col-span-7">
+              <ReviewTabs
+                version={activeVersion}
+                allVersions={activeProject?.versions || []}
+                activeTab={activeTab}
+                onChangeTab={setActiveTab}
+                onRunQuickDemo={handleRunQuickDemo}
+                onSelectVersion={handleSelectVersion}
+                onHighlightEvidence={(start, end, label) => {
+                  setHighlightedSpan({ start, end, label });
+                  requestPaneRef.current?.scrollIntoView({
+                    behavior: "smooth",
+                    block: "nearest",
+                  });
+                }}
+                onCreateRequirement={async (payload) => {
+                  if (!activeVersion) return;
+                  const updated = await api.createRequirement(
+                    activeVersion.id,
+                    payload
+                  );
+                  await syncUpdatedVersion(updated);
+                }}
+                onUpdateRequirement={async (reqId, payload) => {
+                  if (!activeVersion) return;
+                  const updated = await api.updateRequirement(
+                    activeVersion.id,
+                    reqId,
+                    payload
+                  );
+                  await syncUpdatedVersion(updated);
+                }}
+                onDeleteRequirement={async (reqId) => {
+                  if (!activeVersion) return;
+                  const updated = await api.deleteRequirement(
+                    activeVersion.id,
+                    reqId
+                  );
+                  await syncUpdatedVersion(updated);
+                }}
+                onAnswerQuestion={async (questionId, answer) => {
+                  if (!activeVersion) return;
+                  const updated = await api.answerQuestion(
+                    activeVersion.id,
+                    questionId,
+                    {
+                      client_answer: answer,
+                      mark_resolved: true,
+                      apply_to_brief: true,
+                    }
+                  );
+                  await syncUpdatedVersion(updated);
+                }}
+                onApplyClientReply={async (replyText) => {
+                  if (!activeVersion) return;
+                  const updated = await api.applyClientReply(
+                    activeVersion.id,
+                    replyText
+                  );
+                  await syncUpdatedVersion(updated);
+                }}
+                onSaveBrief={async (
+                  briefData: BriefSectionData,
+                  checklist: ChecklistItem[]
+                ) => {
+                  if (!activeVersion) return;
+                  const updated = await api.updateBrief(activeVersion.id, {
+                    brief_data: briefData,
+                    checklist,
+                  });
+                  await syncUpdatedVersion(updated);
+                }}
+              />
+            </div>
           </div>
-        </div>
-      </main>
+        </main>
+      </div>
 
       <EngineModal
         open={engineModalOpen}

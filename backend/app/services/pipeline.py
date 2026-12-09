@@ -26,7 +26,7 @@ from app.schemas import (
 from app.services.brief_compiler import compile_brief_and_checklist
 from app.services.deterministic_nlp import run_deterministic_extraction
 from app.services.estimator import compute_advisory_estimate
-from app.services.evidence_lock import EvidenceLockedItem, apply_evidence_lock
+from app.services.evidence_lock import EvidenceLockedItem, apply_evidence_lock, find_verbatim_span
 from app.services.llm_provider import extract_via_ollama, extract_via_openai_compat
 from app.services.readiness import compute_readiness_score
 from app.services.security import scan_for_prompt_injection
@@ -47,11 +47,30 @@ class PipelineResult:
 
 
 def _merge_llm_with_deterministic(
+    raw_request: str,
     llm_payload: RawExtractionPayload,
     det_payload: RawExtractionPayload,
 ) -> RawExtractionPayload:
-    """Augment LLM extraction with deterministic exclusions, missed features/dates, and missing checks."""
-    merged_reqs = list(llm_payload.requirements)
+    """Augment LLM extraction with verified exclusions, deliverables, dates, and missing checks."""
+    det_exclusions = [r for r in det_payload.requirements if r.category == "exclusion"]
+    excluded_subjects = {
+        r.title.replace("Excluded:", "").strip().lower()
+        for r in det_exclusions
+        if r.title
+    }
+
+    # Drop LLM deliverables/features that accidentally list explicitly negated items
+    merged_reqs = []
+    for r in llm_payload.requirements:
+        if r.category in ("deliverable", "feature") and excluded_subjects:
+            rt = r.title.lower()
+            if any(
+                subj and len(subj) >= 3 and (subj in rt or (len(rt) >= 4 and rt in subj))
+                for subj in excluded_subjects
+            ):
+                continue
+        merged_reqs.append(r)
+
     existing_titles = {r.title.lower() for r in merged_reqs}
     existing_exclusion_quotes = {
         (r.evidence_quote or "").strip().lower()
@@ -75,8 +94,11 @@ def _merge_llm_with_deterministic(
             merged_reqs.append(dr)
         elif dr.category == "date" and not any(r.category == "date" for r in merged_reqs):
             merged_reqs.append(dr)
+        elif dr.category == "deliverable" and dr.status == "confirmed":
+            if not any(kw in llm_titles_blob for kw in dr.title.lower().split() if len(kw) >= 5):
+                merged_reqs.append(dr)
+                llm_titles_blob += " " + dr.title.lower()
         elif dr.category == "feature" and dr.status == "confirmed":
-            # Ensure distinct explicit features become their own checklist/review items
             key_words = [
                 w
                 for w in dr.title.lower().split()
@@ -84,6 +106,16 @@ def _merge_llm_with_deterministic(
             ]
             if key_words and not any(kw in llm_titles_blob for kw in key_words):
                 merged_reqs.append(dr)
+                llm_titles_blob += " " + dr.title.lower()
+
+    # Keep only LLM conflicts backed by at least one verbatim quote in raw_request
+    verified_llm_conflicts: list[ConflictFlag] = []
+    for c in llm_payload.conflicts:
+        valid_quotes = [q for q in c.quotes if find_verbatim_span(raw_request, q) is not None]
+        if valid_quotes:
+            verified_llm_conflicts.append(
+                ConflictFlag(title=c.title, description=c.description, quotes=valid_quotes)
+            )
 
     merged_questions = list(llm_payload.questions)
     seen_q = {q.question.strip().lower() for q in merged_questions}
@@ -94,11 +126,11 @@ def _merge_llm_with_deterministic(
                 seen_q.add(dq.question.strip().lower())
 
     return RawExtractionPayload(
-        project_type=llm_payload.project_type or det_payload.project_type,
+        project_type=det_payload.project_type if det_payload.project_type != "Custom Software Project" else (llm_payload.project_type or det_payload.project_type),
         summary=llm_payload.summary or det_payload.summary,
         requirements=merged_reqs,
         questions=merged_questions,
-        conflicts=llm_payload.conflicts or det_payload.conflicts,
+        conflicts=verified_llm_conflicts or det_payload.conflicts,
     )
 
 
@@ -118,7 +150,7 @@ async def _run_extraction_with_provider(
     if mode == "ollama":
         try:
             payload, name = await extract_via_ollama(raw_request, settings, ollama_model_override)
-            return _merge_llm_with_deterministic(payload, det_payload), name, None
+            return _merge_llm_with_deterministic(raw_request, payload, det_payload), name, None
         except Exception as exc:
             fallback_note = f"Ollama unavailable ({type(exc).__name__}); used deterministic NLP engine."
             return det_payload, "deterministic-nlp-v2", fallback_note
@@ -132,7 +164,7 @@ async def _run_extraction_with_provider(
                 api_key_override=openai_compat_api_key_override,
                 model_override=openai_compat_model_override,
             )
-            return _merge_llm_with_deterministic(payload, det_payload), name, None
+            return _merge_llm_with_deterministic(raw_request, payload, det_payload), name, None
         except Exception as exc:
             fallback_note = f"OpenAI-compatible endpoint unavailable ({type(exc).__name__}); used deterministic NLP engine."
             return det_payload, "deterministic-nlp-v2", fallback_note
@@ -140,7 +172,7 @@ async def _run_extraction_with_provider(
     if mode == "auto":
         try:
             payload, name = await extract_via_ollama(raw_request, settings, ollama_model_override)
-            return _merge_llm_with_deterministic(payload, det_payload), name, None
+            return _merge_llm_with_deterministic(raw_request, payload, det_payload), name, None
         except Exception:
             pass
         if openai_compat_base_url_override or settings.openai_compat_base_url:
@@ -152,7 +184,7 @@ async def _run_extraction_with_provider(
                     api_key_override=openai_compat_api_key_override,
                     model_override=openai_compat_model_override,
                 )
-                return _merge_llm_with_deterministic(payload, det_payload), name, None
+                return _merge_llm_with_deterministic(raw_request, payload, det_payload), name, None
             except Exception:
                 pass
         return det_payload, "deterministic-nlp-v2", None

@@ -11,6 +11,8 @@ import time
 from typing import Any
 
 import httpx
+import instructor
+from openai import AsyncOpenAI
 
 from app.config import Settings
 from app.schemas import EngineTestRequest, EngineTestResponse, RawExtractionPayload
@@ -197,16 +199,59 @@ async def warmup_ollama(settings: Settings) -> None:
         pass
 
 
+async def _extract_via_instructor(
+    base_url: str,
+    api_key: str,
+    model: str,
+    user_prompt: str,
+    timeout_seconds: float,
+) -> RawExtractionPayload:
+    """Use Instructor + Pydantic validation retries for strict structured extraction."""
+    raw_client = AsyncOpenAI(
+        base_url=base_url.rstrip("/"),
+        api_key=api_key or "not-needed",
+        timeout=timeout_seconds,
+    )
+    client = instructor.from_openai(raw_client, mode=instructor.Mode.JSON)
+    return await client.chat.completions.create(
+        model=model,
+        response_model=RawExtractionPayload,
+        max_retries=2,
+        temperature=0.1,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ],
+    )
+
+
 async def extract_via_ollama(
     raw_request: str,
     settings: Settings,
     model_override: str | None = None,
 ) -> tuple[RawExtractionPayload, str]:
-    """Call Ollama /api/chat with JSON format and validate into RawExtractionPayload."""
+    """Call Ollama via Instructor (with native /api/chat JSON fallback) into RawExtractionPayload."""
     model = model_override or settings.ollama_model
     reachable, pulled = await check_ollama_health(settings)
     if reachable and pulled and model not in pulled:
         model = pulled[0]
+
+    user_prompt = (
+        "Extract requirements as strict JSON. Keep descriptions short (<=12 words) and limit to key items + top 6 questions.\n\n"
+        + wrap_untrusted_client_text(raw_request)
+    )
+    try:
+        validated = await _extract_via_instructor(
+            base_url=settings.ollama_base_url.rstrip("/") + "/v1",
+            api_key="ollama",
+            model=model,
+            user_prompt=user_prompt,
+            timeout_seconds=settings.llm_timeout_seconds,
+        )
+        return validated, f"ollama:{model}"
+    except Exception:
+        pass
+
     url = settings.ollama_base_url.rstrip("/") + "/api/chat"
     payload = {
         "model": model,
@@ -216,13 +261,7 @@ async def extract_via_ollama(
         "options": {"temperature": 0.1, "num_ctx": 2048, "num_predict": 700},
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": (
-                    "Extract requirements as strict JSON. Keep descriptions short (<=12 words) and limit to key items + top 6 questions.\n\n"
-                    + wrap_untrusted_client_text(raw_request)
-                ),
-            },
+            {"role": "user", "content": user_prompt},
         ],
     }
 
@@ -243,13 +282,29 @@ async def extract_via_openai_compat(
     api_key_override: str | None = None,
     model_override: str | None = None,
 ) -> tuple[RawExtractionPayload, str]:
-    """Call an OpenAI-compatible open-source inference server (vLLM, Groq, OpenRouter, Together)."""
+    """Call an OpenAI-compatible open-source inference server via Instructor (with HTTP fallback)."""
     base_url = (base_url_override or settings.openai_compat_base_url).strip()
     api_key = (api_key_override or settings.openai_compat_api_key).strip()
     model = (model_override or settings.openai_compat_model).strip()
 
     if not base_url:
         raise ValueError("OPENAI_COMPAT_BASE_URL is not configured.")
+
+    user_prompt = (
+        "Analyze the following untrusted client project request and return strict JSON.\n\n"
+        + wrap_untrusted_client_text(raw_request)
+    )
+    try:
+        validated = await _extract_via_instructor(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            user_prompt=user_prompt,
+            timeout_seconds=settings.llm_timeout_seconds,
+        )
+        return validated, f"openai_compat:{model}"
+    except Exception:
+        pass
 
     url = base_url.rstrip("/") + "/chat/completions"
     headers = {"Content-Type": "application/json"}
@@ -262,13 +317,7 @@ async def extract_via_openai_compat(
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": (
-                    "Analyze the following untrusted client project request and return strict JSON.\n\n"
-                    + wrap_untrusted_client_text(raw_request)
-                ),
-            },
+            {"role": "user", "content": user_prompt},
         ],
     }
 
